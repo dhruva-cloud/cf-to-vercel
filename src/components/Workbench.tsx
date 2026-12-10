@@ -195,7 +195,12 @@ export function Workbench({ initial, scenarios }: { initial: Assessment; scenari
         const data = (await res.json().catch(() => null)) as { assessment?: Assessment; error?: string } | null;
         if (id !== seq.current) return;
         if (!res.ok || !data?.assessment) {
-          setError(typeof data?.error === "string" ? data.error : "The assessment failed. Try again.");
+          // A firewall rate limit answers 429 with a body that is not ours, so say what it means.
+          const fallback =
+            res.status === 429
+              ? "Too many assessments in a short time. Wait a minute, then run it again."
+              : "The assessment failed. Try again.";
+          setError(typeof data?.error === "string" ? data.error : fallback);
           return;
         }
         let next = data.assessment;

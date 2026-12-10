@@ -11,7 +11,7 @@ import { clean } from "../engine/util";
  *    credentials by assuming a role (see AWS_SETUP.md). The role can only read.
  *  - Only distributions listed in DEMO_DISTRIBUTION_IDS can be read, and the ids are validated
  *    before they reach the AWS SDK.
- *  - Only three calls are made: GetDistribution, GetCachePolicy (custom policies only).
+ *  - Only two calls are made: GetDistribution, and GetCachePolicy for custom cache policies only.
  *  - AWS error text is never forwarded to the browser; it can contain account ids and ARNs.
  */
 

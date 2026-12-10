@@ -254,7 +254,7 @@ export default async function OverviewPage() {
                   <strong>Vercel Firewall</strong>
                 </td>
                 <td data-label="What it does here">A rate limit on the assessment endpoint, set in the dashboard, protects the model budget.</td>
-                <td data-label="Trade-off">It counts requests, not cost. A spend limit on the Gateway key is the second guard.</td>
+                <td data-label="Trade-off">It counts requests, not cost. A Gateway budget on the project or team is the second guard, and it is a soft cap.</td>
               </tr>
               <tr>
                 <td data-label="Primitive">

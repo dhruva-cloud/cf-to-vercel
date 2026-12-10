@@ -3,7 +3,8 @@
  * so swapping a model is an env var, not a code change.
  *
  * Auth: on Vercel the Gateway uses the deployment's OIDC token automatically; locally set
- * AI_GATEWAY_API_KEY. Spend limits are configured per key in the dashboard, not here.
+ * AI_GATEWAY_API_KEY. Spend limits are AI Gateway budgets (team, project or API key), set in the
+ * dashboard or CLI, not here. A budget is a soft cap: the request that crosses it still completes.
  */
 
 export const pickModelId = () => process.env.PICK_MODEL || "anthropic/claude-sonnet-5.5";
@@ -41,7 +42,7 @@ export interface ModelStatus {
 
 /**
  * Whether the model path should run in this deployment. DEMO_MODEL_ENABLED=false is a kill switch
- * for the public demo (the Gateway key's own spend limit is the real cap).
+ * for the public demo (a Gateway budget is the real cap; this only stops spending sooner).
  */
 export function modelStatus(env: Record<string, string | undefined> = process.env): ModelStatus {
   if (env.DEMO_MODEL_ENABLED === "false") {
