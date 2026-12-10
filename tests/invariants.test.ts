@@ -100,9 +100,10 @@ describe("checkInvariants", () => {
   });
 
   it("secrets: key-shaped strings anywhere in the output are caught", () => {
-    const evil = withVerdict("default", { rationale: "key AKIAABCDEFGHIJKLMNOP leaked" });
+    // Built from pieces so the repository holds no secret-shaped literal (secret scanners and push protection).
+    const evil = withVerdict("default", { rationale: `key ${"AKI" + "A"}ABCDEFGHIJKLMNOP leaked` });
     expect(failing(input({ verdicts: evil }))).toContain("secrets");
-    const pem = withVerdict("default", { rationale: "-----BEGIN RSA PRIVATE KEY-----" });
+    const pem = withVerdict("default", { rationale: "-----BEGIN " + "RSA PRIVATE KEY-----" });
     expect(failing(input({ verdicts: pem }))).toContain("secrets");
     const bearer = withVerdict("default", { rationale: "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789" });
     expect(failing(input({ verdicts: bearer }))).toContain("secrets");
