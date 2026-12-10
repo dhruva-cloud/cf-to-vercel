@@ -1,36 +1,156 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# CloudFront to Vercel: route assessment
 
-## Getting Started
+When a site that runs behind Amazon CloudFront moves to Vercel, the first question is what happens to each path. This tool answers it one path at a time. For every CloudFront behavior it says whether the path **moves** to Vercel, is **proxied** by Vercel to its AWS origin, **stays** in AWS, or needs a person to **decide**, and it says why.
 
-First, run the development server:
+Give it a distribution (read from a sandbox AWS account, pasted as JSON, or one of five bundled examples) and an optional note about the estate. You get a verdict for each path, a generated `vercel.json`, firewall rules to create, a list of what stays in AWS, risks and a rollout plan.
+
+It never decides alone and never executes anything. Rules limit what a model may propose, the model picks within those limits, a person confirms or overrides, and plain code writes the output.
+
+The deployed demo is linked from this repository's About box. The customer-facing write-up is the **Customer overview** page of the app.
+
+## What it does and what it does not do
+
+It does:
+
+- read one CloudFront distribution, read-only, or take pasted JSON;
+- give each behavior a verdict, the facts behind it, and a source and date for every platform claim it relies on;
+- let you override any verdict from a menu of options, and apply constraints ("origins must not be reachable from the public internet", "edge logic stays in AWS", "S3 content stays in AWS") that change only the rows they affect;
+- generate `vercel.json` (rewrites, redirects, headers), firewall rule specifications, caching notes, to-dos, risks and a rollout plan;
+- run up to ten checks on every result before showing it (nine on a first run; the tenth compares with an earlier result).
+
+It does not:
+
+- change anything in Vercel or AWS. It writes text for a person to review and apply;
+- see edge function code. A CloudFront configuration holds only a function's name and event type;
+- judge cost, performance or compliance for you.
+
+## Try it in five minutes
+
+1. Open **Assess**. The first view is a bundled example (an online store), computed from the rules alone with no model.
+2. Tick *Origins must not be reachable from the public internet*. The paths that were going to be proxied to a public endpoint become decisions. Only those rows change, and they are marked.
+3. Open a row's *Facts, sources and options*, pick an option, and watch the `vercel.json` tab and the lists update.
+4. Open **Customer overview** for the eight-section write-up, and **Evals** for how the rules score against hand-written answer keys.
+
+With model access, *Run assessment* adds the model's picks. Without it the page says "Rules only" and still works.
+
+## How it works
+
+The principle: **rules narrow, the model picks, a human confirms, code builds.**
+
+| Treatment | Meaning |
+| --- | --- |
+| `moves` | The content or logic is served by the Vercel project itself. |
+| `proxied` | Vercel's CDN is the front door and rewrites the path to the AWS origin. |
+| `stays` | Served from CloudFront or AWS, usually on its own hostname. |
+| `decide` | A person must choose. The tool lists the options and suggests one. |
+
+The pipeline, in order:
+
+1. **Normalize.** Parse the CloudFront configuration, classify each origin (S3 with or without access control, S3 website endpoint, load balancer, API Gateway, Lambda function URL, VPC origin, or other) and read the cache policies. Custom origin header values are never read, because they are usually shared secrets.
+2. **Rules.** For each behavior, compute the facts, the default treatment, the set of treatments that are allowed, and the menu of options.
+3. **Model picks (optional).** The AI SDK asks a model, through AI Gateway, to pick one allowed treatment for each row that is not locked or reused.
+4. **Validate.** Every pick is checked against the row. Invalid picks get one repair attempt; after that the row falls back to the rules default.
+5. **Human choices.** A person can override any row. Choices are replayed if they are still on the row's menu.
+6. **Generate.** Plain code builds `vercel.json`, the firewall rules, caching notes, to-dos and the rollout.
+7. **Invariants.** Ten checks run on the result: coverage, allowed set, grounding, capability ids, constraints, TTLs, origins, schema, diff discipline and secrets.
+
+What the model sees: a summary of each behavior (path pattern, origin id and kind, region, origin path, protocol, TTLs, methods, edge function names, custom header names), the user's note, the active constraints and the capability list. It never sees an origin's domain name, a header value or the distribution comment.
+
+What the model may do: choose one treatment from the row's `allowed` list. It may always choose `decide`. It may choose another non-default treatment only by copying a verbatim snippet (at least 12 characters) of the user's note. It cites capability ids from a fixed list. A quote shows the model did not invent the user's words; it does not show the inference is right, which is why a person confirms.
+
+## Vercel primitives
+
+| Primitive | Where | Why |
+| --- | --- | --- |
+| Next.js 16 on Vercel Functions, with Cache Components | The app. `/`, `/overview` and `/evals` are prerendered; the three API routes run as functions. | The first screen needs no server work. Only the assessment is dynamic. |
+| AI SDK 7 | `src/lib/ai/pick.ts`: `generateText` with a structured output schema, a repair call, and a small classifier for free-text constraints. | Typed output, and a mock model for tests. |
+| AI Gateway | Model ids are plain strings such as `anthropic/claude-sonnet-5.5`. Fallbacks and tags are set on each call. No provider key is in the app. | Swapping a model is an environment variable. Budgets and spend by tag live in one place. |
+| Vercel OIDC to AWS | `src/lib/aws/reader.ts`: the function exchanges its OIDC token for a role that can only read named distributions. | No AWS keys are stored anywhere. |
+| Vercel Firewall rate limit | Configured on `/api/assess` at deploy time (`DEPLOY.md`). | The model path costs money, so the request rate is capped. Documented, not exercised from the build sandbox. |
+| Rewrites (in the generated output) | The tool emits `vercel.json` rewrites so Vercel's CDN fronts the AWS origins that stay. | This is the "connect" half of the story. |
+
+Not used, and why:
+
+- **Workflows.** An assessment finishes in one request, and nothing has to survive a restart or wait for a person. Workflows would fit if the tool later applied changes in steps with approvals.
+- **Storage (Blob, Edge Config, databases).** Nothing is stored, by design. The browser returns its previous result with each request, and the server re-validates it before reusing anything.
+
+## What stays outside Vercel
+
+- The customer's AWS origins (S3, load balancers, API Gateway) and everything behind them.
+- CloudFront distributions that must stay, such as ones with edge functions or S3-hosted content under a constraint, served on their own hostname.
+- Model providers, which are reached through AI Gateway.
+- The sandbox AWS account the demo reads from, and the source code on GitHub.
+
+## Safety
+
+- **Read-only AWS.** The role has two actions, `GetDistribution` on named distributions and `GetCachePolicy`. Distribution ids come from an allowlist of at most five and are validated before they reach the SDK. AWS error text is never sent to the browser, because it can contain account ids and ARNs. See `AWS_SETUP.md`.
+- **The configuration is treated as hostile text.** Control characters are stripped, strings are capped, and everything is wrapped as untrusted data in the prompt. A bundled example contains prompt-injection text to test that.
+- **The model is boxed in** by the allowed set, the quote rule, capability-id checks and length limits. A refusal or an invalid answer becomes the rules default for that row, not an error.
+- **The output is checked.** The generated `vercel.json` must match a strict schema of the three constructs the tool emits. No secret-shaped string may appear in the output.
+- **A public demo costs money.** `DEPLOY.md` covers the rate limit, an AI Gateway budget (a soft cap) and the `DEMO_MODEL_ENABLED=false` switch.
+
+## Run it locally
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local      # optional: only needed for model runs
+npm run dev                     # http://localhost:3000
+npm test                        # no network
+npm run typecheck
+npm run lint
+npm run evals                   # score the rules against the answer keys (no network)
+npm run evals -- --model        # add the model; needs AI Gateway access
+npm run check-submission        # fails on unfilled placeholders and secret-shaped strings
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Without credentials the app runs in rules-only mode. Environment variables:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Variable | Purpose |
+| --- | --- |
+| `AI_GATEWAY_API_KEY` | Local runs only. On Vercel the AI SDK uses the project's OIDC token, so a deployment needs no key. |
+| `PICK_MODEL`, `CLASSIFY_MODEL`, `FALLBACK_MODELS` | Gateway model ids. Defaults are `anthropic/claude-sonnet-5.5`, `anthropic/claude-haiku-5.5` and `anthropic/claude-haiku-5.5`. |
+| `DEMO_MODEL_ENABLED` | Set to `false` to switch the model off for a deployment. |
+| `AWS_ROLE_ARN`, `DEMO_DISTRIBUTION_IDS` | Enable *Live AWS* reads. See `AWS_SETUP.md`. |
+| `NEXT_PUBLIC_REPO_URL` | Shown in the footer and on the Customer overview page. |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Where things are
 
-## Learn More
+```
+src/app/             pages (Assess, Customer overview, Evals) and the three API routes
+src/components/      workbench, route table, output tabs, diagrams
+src/lib/cloudfront/  configuration types, normalizer, managed cache policy table
+src/lib/engine/      rules, verdict validation, plan generator, invariants, pipeline
+src/lib/ai/          AI SDK picker, prompts, schemas, model routing
+src/lib/aws/         read-only CloudFront reader over Vercel OIDC
+src/lib/api/         request handling, testable without a server
+src/lib/vercel/      the sourced capability matrix: the only platform claims the tool may cite
+src/lib/evals/       scoring
+src/lib/submission/  the pre-submission scanner
+data/scenarios/      five synthetic distributions with context notes
+data/keys/           hand-written answer keys for the evals
+data/evals/          committed eval reports
+aws/                 example sandbox distribution, read policy, trust policy
+scripts/             evals runner, submission check
+tests/               vitest
+```
 
-To learn more about Next.js, take a look at the following resources:
+## Documents
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| File | What it is |
+| --- | --- |
+| `DEPLOY.md` | From a pushed repo to a production URL, and how to keep it cheap and safe. |
+| `AWS_SETUP.md` | The sandbox AWS account: OIDC provider, read-only role, sample distribution. |
+| `DECISIONS.md` | Why it is built this way, and what each choice costs. |
+| `VERIFICATION_LOG.md` | What was checked, how, and what was not. |
+| `SUBMISSION_CHECKLIST.md` | The steps between this repository and a submission. |
+| `FEEDBACK.md` | Platform feedback, to be written from your own experience. |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## What was verified and what was not
 
-## Deploy on Vercel
+Checked in the build environment: types, lint, the test suite, the production build, every page and interaction in a real browser against the production build, a mutation check that the tests catch broken safety rules, and the rules-only evals. Details are in `VERIFICATION_LOG.md`.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Not checked: the real model path (the build environment had no model credentials, so only mock models were used), live AWS reads and OIDC, any Vercel deployment, and the sample distribution against AWS. The log lists these, and the page at `/evals` says "Not run" for the model until `npm run evals -- --model` has been run.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## How this was built
+
+TODO(author): replace this paragraph with your own account. Draft to edit: Claude (Anthropic) was used as a coding assistant to draft most of the code, tests and documents in a sandbox that could not deploy to Vercel or reach AI Gateway. The commits are authored as Claude, and the history was assembled in logical chunks late in the work, not committed as it went. Add what you reviewed, changed, deployed and ran yourself.
