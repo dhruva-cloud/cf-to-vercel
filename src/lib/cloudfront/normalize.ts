@@ -247,7 +247,9 @@ export function normalizeDistribution(
       );
     }
     if (b.cache.source === "unknown") {
-      warnings.push(`Behavior ${b.pattern}: cache policy TTLs are unknown, so TTL carry-over is flagged instead of guessed.`);
+      warnings.push(
+        `Cache policy TTLs are unknown for ${b.isDefault ? "the default behavior" : `the path ${b.pattern}`}, so the Caching tab flags it instead of guessing.`,
+      );
     }
   }
 

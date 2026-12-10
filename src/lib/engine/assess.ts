@@ -78,7 +78,8 @@ export function humanVerdict(row: Row, option: OptionId, prior?: Verdict): Verdi
     rowId: row.id,
     treatment: opt.treatment,
     option: opt.id,
-    rationale: clean(`Chosen by a person: ${opt.label}.`, 300),
+    // The summary stays in the text because the plan's "why" lines are built from it.
+    rationale: clean(`Chosen by a person: ${opt.label}. ${opt.summary}`, 300),
     capabilityIds: prior?.capabilityIds ?? row.capabilityIds.slice(0, 3),
     risks: prior?.risks ?? row.risks.slice(0, 2).map((r) => clean(r, 160)),
     source: "human",
