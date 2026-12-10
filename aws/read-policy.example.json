@@ -1,0 +1,20 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadTheDemoDistributionsOnly",
+      "Effect": "Allow",
+      "Action": "cloudfront:GetDistribution",
+      "Resource": [
+        "arn:aws:cloudfront::<AWS_ACCOUNT_ID>:distribution/<DISTRIBUTION_ID_1>",
+        "arn:aws:cloudfront::<AWS_ACCOUNT_ID>:distribution/<DISTRIBUTION_ID_2>"
+      ]
+    },
+    {
+      "Sid": "ReadCustomCachePoliciesForTheirTtls",
+      "Effect": "Allow",
+      "Action": "cloudfront:GetCachePolicy",
+      "Resource": "arn:aws:cloudfront::<AWS_ACCOUNT_ID>:cache-policy/*"
+    }
+  ]
+}
