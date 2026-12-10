@@ -7,7 +7,6 @@ import type { OptionId, Treatment, Verdict } from "../src/lib/engine/types";
 import { getScenario } from "../src/lib/scenarios";
 import { assess } from "../src/lib/engine/assess";
 import {
-  CUSTOM_POLICY,
   MANAGED_DISABLED,
   MANAGED_OPTIMIZED,
   behavior,

@@ -4,7 +4,6 @@ import {
   AwsReadError,
   awsConfigured,
   listDistributions,
-  readAwsEnv,
   readDistribution,
   type AwsEnv,
   type CloudFrontLike,
