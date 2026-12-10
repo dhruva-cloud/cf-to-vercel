@@ -1,0 +1,4 @@
+{
+  "status": "not-run",
+  "how": "Run `npm run evals -- --model` with AI Gateway access. It replaces this file with the scored report."
+}
