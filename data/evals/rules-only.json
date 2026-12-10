@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-10T18:56:39.855Z",
+  "generatedAt": "2026-12-10T19:18:58.879Z",
   "mode": "rules-only",
   "runs": 1,
-  "caveat": "Scored against an answer key written by the author from the AWS and Vercel docs. It is one person's judgment, not ground truth, and the scenarios are synthetic.",
+  "caveat": "Scored against an answer key written alongside the rules, from the AWS and Vercel docs. It is one point of view, not ground truth, so the rules-only score is partly circular. The scenarios are synthetic.",
   "scenarios": [
     {
       "id": "acme-retail",

@@ -3,7 +3,7 @@ import type { Assessment, OptionId, PresetId, Treatment } from "../engine/types"
 import type { Scenario } from "../scenarios";
 
 /**
- * Eval harness. It scores an assessment against an answer key written by the author.
+ * Eval harness. It scores an assessment against an answer key written alongside the rules.
  * The keys are one person's judgment from the AWS and Vercel docs, not ground truth, and the
  * numbers say so in the UI. They exist to catch regressions and to compare "rules only" with
  * "rules plus a model", which is the question that matters: does the model earn its place?
@@ -225,7 +225,7 @@ export function totalsOf(scores: ScenarioScore[]): EvalTotals {
 }
 
 export const KEY_CAVEAT =
-  "Scored against an answer key written by the author from the AWS and Vercel docs. It is one person's judgment, not ground truth, and the scenarios are synthetic.";
+  "Scored against an answer key written alongside the rules, from the AWS and Vercel docs. It is one point of view, not ground truth, so the rules-only score is partly circular. The scenarios are synthetic.";
 
 export async function runEvals(
   scenarios: Scenario[],
