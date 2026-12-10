@@ -31,3 +31,22 @@ export function gatewayProviderOptions(purpose: "assess" | "classify") {
     },
   };
 }
+
+export interface ModelStatus {
+  enabled: boolean;
+  /** Shown to the user when the model is off. */
+  reason?: string;
+  id?: string;
+}
+
+/**
+ * Whether the model path should run in this deployment. DEMO_MODEL_ENABLED=false is a kill switch
+ * for the public demo (the Gateway key's own spend limit is the real cap).
+ */
+export function modelStatus(env: Record<string, string | undefined> = process.env): ModelStatus {
+  if (env.DEMO_MODEL_ENABLED === "false") {
+    return { enabled: false, reason: "The model is switched off for this deployment." };
+  }
+  if (!gatewayAvailable()) return { enabled: false, reason: "No AI Gateway credentials in this environment." };
+  return { enabled: true, id: pickModelId() };
+}

@@ -1,0 +1,178 @@
+import { CloudFrontClient, GetCachePolicyCommand, GetDistributionCommand } from "@aws-sdk/client-cloudfront";
+import { awsCredentialsProvider } from "@vercel/oidc-aws-credentials-provider";
+import { MANAGED_CACHE_POLICIES } from "../cloudfront/managed-policies";
+import type { ResolvedCachePolicy } from "../cloudfront/types";
+import { clean } from "../engine/util";
+
+/**
+ * Read-only access to a personal sandbox AWS account.
+ *
+ *  - No stored AWS keys anywhere: the function exchanges its Vercel OIDC token for short-lived
+ *    credentials by assuming a role (see AWS_SETUP.md). The role can only read.
+ *  - Only distributions listed in DEMO_DISTRIBUTION_IDS can be read, and the ids are validated
+ *    before they reach the AWS SDK.
+ *  - Only three calls are made: GetDistribution, GetCachePolicy (custom policies only).
+ *  - AWS error text is never forwarded to the browser; it can contain account ids and ARNs.
+ */
+
+/** CloudFront ids are 13-14 upper-case alphanumerics; be a little generous, never permissive. */
+export const DISTRIBUTION_ID = /^[A-Z0-9]{8,20}$/;
+const MAX_CUSTOM_POLICIES = 10;
+const AWS_TIMEOUT_MS = 8_000;
+
+export interface AwsEnv {
+  roleArn?: string;
+  ids: string[];
+}
+
+export function readAwsEnv(env: Record<string, string | undefined> = process.env): AwsEnv {
+  const roleArn = env.AWS_ROLE_ARN?.trim() || undefined;
+  const ids = (env.DEMO_DISTRIBUTION_IDS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => DISTRIBUTION_ID.test(s))
+    .slice(0, 5);
+  return { roleArn, ids };
+}
+
+export const awsConfigured = (e: AwsEnv) => Boolean(e.roleArn) && e.ids.length > 0;
+
+/** The one method of the AWS client this module needs, so tests can supply a fake. */
+export interface CloudFrontLike {
+  send(command: unknown, options?: { abortSignal?: AbortSignal }): Promise<unknown>;
+}
+
+let cached: { roleArn: string; client: CloudFrontLike } | undefined;
+
+export function createCloudFrontClient(roleArn: string): CloudFrontLike {
+  if (cached?.roleArn === roleArn) return cached.client;
+  const client = new CloudFrontClient({
+    region: "us-east-1", // CloudFront's control plane lives here
+    credentials: awsCredentialsProvider({ roleArn }),
+    maxAttempts: 2,
+  }) as unknown as CloudFrontLike;
+  cached = { roleArn, client };
+  return client;
+}
+
+export class AwsReadError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "AwsReadError";
+  }
+}
+
+/** Maps an AWS/SDK failure to a message that is safe to show. Looks at names, never at messages. */
+export function mapAwsError(e: unknown): AwsReadError {
+  const name = e instanceof Error ? e.name : "";
+  if (/NoSuchDistribution/i.test(name)) return new AwsReadError("That distribution does not exist in the sandbox account.", 404);
+  if (/AccessDenied|NotAuthorized|UnauthorizedOperation/i.test(name)) {
+    return new AwsReadError("AWS denied the read. Check that the role's policy allows cloudfront:GetDistribution on this distribution.", 502);
+  }
+  if (/Credentials|ExpiredToken|InvalidIdentityToken|WebIdentity|Oidc|OIDC|AssumeRole/i.test(name)) {
+    return new AwsReadError("Could not assume the AWS role. Check the OIDC provider, the role's trust policy and AWS_ROLE_ARN.", 502);
+  }
+  if (/abort|timeout/i.test(name)) return new AwsReadError("AWS did not answer in time.", 504);
+  return new AwsReadError("Reading from AWS failed.", 502);
+}
+
+type Raw = Record<string, unknown>;
+const isObj = (v: unknown): v is Raw => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** Ids of cache policies that are neither managed (known) nor already resolved. */
+export function customPolicyIds(distribution: unknown): string[] {
+  const cfg = isObj(distribution) && isObj(distribution.DistributionConfig) ? distribution.DistributionConfig : {};
+  const behaviors: unknown[] = [];
+  if (isObj(cfg.DefaultCacheBehavior)) behaviors.push(cfg.DefaultCacheBehavior);
+  if (isObj(cfg.CacheBehaviors) && Array.isArray(cfg.CacheBehaviors.Items)) behaviors.push(...cfg.CacheBehaviors.Items);
+  const ids = new Set<string>();
+  for (const b of behaviors) {
+    const id = isObj(b) && typeof b.CachePolicyId === "string" ? b.CachePolicyId : "";
+    if (id && !MANAGED_CACHE_POLICIES[id] && /^[A-Za-z0-9-]{10,64}$/.test(id)) ids.add(id);
+  }
+  return [...ids].slice(0, MAX_CUSTOM_POLICIES);
+}
+
+export interface LiveDistribution {
+  /** Shaped like `aws cloudfront get-distribution`, which the normalizer accepts as is. */
+  config: unknown;
+  id: string;
+  domainName?: string;
+  resolvedCachePolicies: Record<string, ResolvedCachePolicy>;
+}
+
+const withTimeout = () => ({ abortSignal: AbortSignal.timeout(AWS_TIMEOUT_MS) });
+
+export async function readDistribution(client: CloudFrontLike, id: string): Promise<LiveDistribution> {
+  if (!DISTRIBUTION_ID.test(id)) throw new AwsReadError("Not a valid distribution id.", 400);
+  try {
+    const out = (await client.send(new GetDistributionCommand({ Id: id }), withTimeout())) as { Distribution?: Raw };
+    const d = out.Distribution;
+    if (!isObj(d)) throw new AwsReadError("AWS returned no distribution.", 502);
+
+    const resolved: Record<string, ResolvedCachePolicy> = {};
+    const fetched = await Promise.all(
+      customPolicyIds(d).map(async (policyId) => {
+        try {
+          const r = (await client.send(new GetCachePolicyCommand({ Id: policyId }), withTimeout())) as {
+            CachePolicy?: { CachePolicyConfig?: { Name?: string; MinTTL?: number; DefaultTTL?: number; MaxTTL?: number } };
+          };
+          const c = r.CachePolicy?.CachePolicyConfig;
+          return c ? ([policyId, { name: c.Name, minTtl: c.MinTTL, defaultTtl: c.DefaultTTL, maxTtl: c.MaxTTL }] as const) : null;
+        } catch {
+          return null; // an unreadable policy stays "unknown" and is flagged, never guessed
+        }
+      }),
+    );
+    for (const f of fetched) if (f) resolved[f[0]] = f[1];
+
+    return {
+      config: { Distribution: d },
+      id: typeof d.Id === "string" ? d.Id : id,
+      domainName: typeof d.DomainName === "string" ? d.DomainName : undefined,
+      resolvedCachePolicies: resolved,
+    };
+  } catch (e) {
+    throw e instanceof AwsReadError ? e : mapAwsError(e);
+  }
+}
+
+export interface DistributionSummary {
+  id: string;
+  domainName?: string;
+  aliases: string[];
+  comment: string;
+}
+
+export interface DistributionList {
+  distributions: DistributionSummary[];
+  /** Allowlisted ids that could not be read, with a safe reason. */
+  unavailable: { id: string; reason: string }[];
+}
+
+export async function listDistributions(client: CloudFrontLike, ids: string[]): Promise<DistributionList> {
+  const settled = await Promise.allSettled(
+    ids.map(async (id) => {
+      const out = (await client.send(new GetDistributionCommand({ Id: id }), withTimeout())) as { Distribution?: Raw };
+      const d = out.Distribution;
+      if (!isObj(d)) throw new AwsReadError("AWS returned no distribution.", 502);
+      const cfg = isObj(d.DistributionConfig) ? d.DistributionConfig : {};
+      const aliases = isObj(cfg.Aliases) && Array.isArray(cfg.Aliases.Items) ? cfg.Aliases.Items.filter((x): x is string => typeof x === "string") : [];
+      return {
+        id,
+        domainName: typeof d.DomainName === "string" ? d.DomainName : undefined,
+        aliases: aliases.slice(0, 5).map((a) => clean(a, 100)),
+        comment: clean(cfg.Comment, 100),
+      } satisfies DistributionSummary;
+    }),
+  );
+  const out: DistributionList = { distributions: [], unavailable: [] };
+  settled.forEach((r, i) => {
+    if (r.status === "fulfilled") out.distributions.push(r.value);
+    else out.unavailable.push({ id: ids[i], reason: (r.reason instanceof AwsReadError ? r.reason : mapAwsError(r.reason)).message });
+  });
+  return out;
+}

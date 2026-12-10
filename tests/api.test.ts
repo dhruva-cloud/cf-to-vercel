@@ -1,0 +1,267 @@
+import { describe, expect, it, vi } from "vitest";
+import { handleAssess, handleListDistributions, handleStatus, type Deps } from "../src/lib/api/assess-handler";
+import { MAX_BODY_BYTES } from "../src/lib/api/schema";
+import {
+  AwsReadError,
+  customPolicyIds,
+  listDistributions,
+  mapAwsError,
+  readAwsEnv,
+  readDistribution,
+  type CloudFrontLike,
+} from "../src/lib/aws/reader";
+import { ModelUnavailableError, type Picker } from "../src/lib/engine/assess";
+import { rulesVerdict } from "../src/lib/engine/verdicts";
+import type { Assessment, PresetId } from "../src/lib/engine/types";
+import { getScenario } from "../src/lib/scenarios";
+import { CUSTOM_POLICY, smallEstate } from "./helpers";
+
+const ID = "E1ABCDEFGHIJKL";
+const acme = getScenario("acme-retail")!;
+
+/** A fake CloudFront that answers GetDistribution and GetCachePolicy from memory. */
+function fakeAws(opts: { fail?: Error; policy?: boolean } = {}) {
+  const sent: string[] = [];
+  const client: CloudFrontLike = {
+    async send(command) {
+      const name = (command as { constructor: { name: string } }).constructor.name;
+      sent.push(name);
+      if (opts.fail) throw opts.fail;
+      if (name === "GetDistributionCommand") {
+        const cfg = smallEstate().DistributionConfig;
+        return { Distribution: { Id: ID, DomainName: "d111abcdef.cloudfront.net", DistributionConfig: cfg } };
+      }
+      if (name === "GetCachePolicyCommand") {
+        if (opts.policy === false) throw Object.assign(new Error("denied: arn:aws:iam::111122223333:role/x"), { name: "AccessDenied" });
+        return { CachePolicy: { CachePolicyConfig: { Name: "store-policy", MinTTL: 0, DefaultTTL: 120, MaxTTL: 600 } } };
+      }
+      throw new Error("unexpected command " + name);
+    },
+  };
+  return { client, sent };
+}
+
+function deps(over: Partial<Deps> = {}): Deps {
+  return {
+    awsEnv: () => ({ roleArn: undefined, ids: [] }),
+    awsClient: () => fakeAws().client,
+    picker: () => undefined,
+    modelStatus: () => ({ enabled: false, reason: "No AI Gateway credentials in this environment." }),
+    classify: async () => [],
+    ...over,
+  };
+}
+
+const post = (body: unknown, raw?: string) =>
+  new Request("http://localhost/api/assess", { method: "POST", body: raw ?? JSON.stringify(body), headers: { "content-type": "application/json" } });
+
+async function run(body: unknown, d: Deps = deps(), raw?: string) {
+  const res = await handleAssess(post(body, raw), d);
+  return { res, body: (await res.json()) as { assessment?: Assessment; error?: string } };
+}
+
+const scenarioReq = (extra: Record<string, unknown> = {}) => ({ source: { kind: "scenario", id: "acme-retail" }, note: acme.note, ...extra });
+
+describe("POST /api/assess: request validation", () => {
+  it("rejects invalid JSON, unknown fields, bad enums and oversized bodies without running anything", async () => {
+    expect((await run(null, deps(), "{nope")).res.status).toBe(400);
+    expect((await run({ ...scenarioReq(), surprise: 1 })).res.status).toBe(400);
+    expect((await run(scenarioReq({ presets: ["delete-everything"] }))).res.status).toBe(400);
+    expect((await run(scenarioReq({ overrides: { b0: "rm-rf" } }))).res.status).toBe(400);
+    expect((await run(scenarioReq({ note: "x".repeat(2001) }))).res.status).toBe(400);
+    const big = await run(null, deps(), JSON.stringify({ source: { kind: "json", config: { pad: "x".repeat(MAX_BODY_BYTES) } } }));
+    expect(big.res.status).toBe(413);
+    const declared = new Request("http://localhost/api/assess", { method: "POST", body: "{}", headers: { "content-length": String(MAX_BODY_BYTES + 1) } });
+    expect((await handleAssess(declared, deps())).status).toBe(413);
+  });
+
+  it("answers 404 for an unknown scenario and 400 with a readable message for a config that is not CloudFront", async () => {
+    expect((await run({ source: { kind: "scenario", id: "nope" } })).res.status).toBe(404);
+    const bad = await run({ source: { kind: "json", config: { hello: "world" } } });
+    expect(bad.res.status).toBe(400);
+    expect(bad.body.error).toMatch(/No origins found/);
+  });
+
+  it("rejects a forged snapshot with the wrong shape", async () => {
+    const r = await run(scenarioReq({ prior: { noteHash: "x", configHash: "y", constraints: [], rows: [], verdicts: [{ rowId: "b0", treatment: "teleport" }] } }));
+    expect(r.res.status).toBe(400);
+  });
+});
+
+describe("POST /api/assess: behavior", () => {
+  it("runs rules-only with a clear banner when the model is off", async () => {
+    const { res, body } = await run(scenarioReq());
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(body.assessment!.meta.mode).toBe("rules-only");
+    expect(body.assessment!.meta.banner).toBe("No AI Gateway credentials in this environment.");
+    expect(body.assessment!.invariants.every((i) => i.ok)).toBe(true);
+  });
+
+  it("rulesOnly forces the rules even when the model is on, and never constructs a picker", async () => {
+    const picker = vi.fn(() => undefined);
+    const { body } = await run(scenarioReq({ rulesOnly: true }), deps({ modelStatus: () => ({ enabled: true, id: "m" }), picker }));
+    expect(picker).not.toHaveBeenCalled();
+    expect(body.assessment!.meta.banner).toBe("Rules-only mode was selected.");
+  });
+
+  it("uses the model when enabled and degrades to rules with a banner when it is unavailable", async () => {
+    const ok: Picker = {
+      modelId: "fake/model",
+      async pick({ rows }) {
+        return { verdicts: rows.map((r) => rulesVerdict(r, "model")), failed: [], attempts: 1 };
+      },
+    };
+    const on = await run(scenarioReq(), deps({ modelStatus: () => ({ enabled: true, id: "fake/model" }), picker: () => ok }));
+    expect(on.body.assessment!.meta).toMatchObject({ mode: "model", modelId: "fake/model" });
+
+    const down: Picker = {
+      modelId: "fake/model",
+      async pick() {
+        throw new ModelUnavailableError("rate limited");
+      },
+    };
+    const off = await run(scenarioReq(), deps({ modelStatus: () => ({ enabled: true }), picker: () => down }));
+    expect(off.res.status).toBe(200);
+    expect(off.body.assessment!.meta.banner).toMatch(/Model unavailable \(rate limited\)/);
+  });
+
+  it("maps a free-text curveball onto presets, and reports text it could not map", async () => {
+    const on = { modelStatus: () => ({ enabled: true, id: "m" }) };
+    const mapped = await run(scenarioReq({ freeText: "security says nothing may face the internet" }), deps({ ...on, classify: async () => ["no-public-origin" as PresetId] }));
+    expect(mapped.body.assessment!.constraints).toEqual(["no-public-origin"]);
+    expect(mapped.body.assessment!.meta.unmappedConstraints).toEqual([]);
+
+    const unmapped = await run(scenarioReq({ freeText: "no deploys on Fridays" }), deps({ ...on, classify: async () => [] }));
+    expect(unmapped.body.assessment!.constraints).toEqual([]);
+    expect(unmapped.body.assessment!.meta.unmappedConstraints).toEqual(["no deploys on Fridays"]);
+
+    const thrown = await run(scenarioReq({ freeText: "x y z" }), deps({ ...on, classify: async () => { throw new Error("boom"); } }));
+    expect(thrown.res.status).toBe(200);
+    expect(thrown.body.assessment!.meta.unmappedConstraints).toEqual(["x y z"]);
+
+    const modelOff = await run(scenarioReq({ freeText: "keep buckets in aws" }));
+    expect(modelOff.body.assessment!.meta.unmappedConstraints).toEqual(["keep buckets in aws"]);
+  });
+
+  it("merges preset checkboxes with the free-text mapping and replays human overrides", async () => {
+    const r = await run(
+      scenarioReq({ presets: ["keep-edge-logic-in-aws"], freeText: "no public origins", overrides: { default: "move-app-to-vercel" } }),
+      deps({ modelStatus: () => ({ enabled: true }), classify: async () => ["no-public-origin" as PresetId], picker: () => undefined }),
+    );
+    expect(r.body.assessment!.constraints.sort()).toEqual(["keep-edge-logic-in-aws", "no-public-origin"]);
+    expect(r.body.assessment!.verdicts.find((v) => v.rowId === "default")?.source).toBe("human");
+  });
+
+  it("does not turn an unexpected failure into a stack trace", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const boom = deps({ modelStatus: () => { throw new Error("secret-internal sk-123"); } });
+    const { res, body } = await run(scenarioReq(), boom);
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(body)).not.toContain("secret-internal");
+    spy.mockRestore();
+  });
+});
+
+describe("POST /api/assess: live AWS source", () => {
+  const live = { source: { kind: "aws", distributionId: ID }, note: "" };
+  const env = { roleArn: "arn:aws:iam::111122223333:role/cf-to-vercel-readonly", ids: [ID] };
+
+  it("is unavailable when AWS is not configured and refuses ids outside the allowlist", async () => {
+    expect((await run(live)).res.status).toBe(503);
+    const other = await run({ source: { kind: "aws", distributionId: "E2ZZZZZZZZZZZZ" } }, deps({ awsEnv: () => env }));
+    expect(other.res.status).toBe(403);
+  });
+
+  it("reads through the injected client, resolves custom cache policies, and records the live id and domain", async () => {
+    const aws = fakeAws();
+    const { res, body } = await run(live, deps({ awsEnv: () => env, awsClient: () => aws.client }));
+    expect(res.status).toBe(200);
+    expect(aws.sent).toEqual(["GetDistributionCommand", "GetCachePolicyCommand"]);
+    const a = body.assessment!;
+    expect(a.dist.id).toBe(ID);
+    expect(a.dist.domainName).toBe("d111abcdef.cloudfront.net");
+    const def = a.dist.behaviors.find((b) => b.id === "default")!;
+    expect(def.cache).toMatchObject({ source: "resolved", defaultTtl: 120 });
+  });
+
+  it("an unreadable cache policy stays unknown instead of failing the request", async () => {
+    const aws = fakeAws({ policy: false });
+    const { res, body } = await run(live, deps({ awsEnv: () => env, awsClient: () => aws.client }));
+    expect(res.status).toBe(200);
+    expect(body.assessment!.dist.behaviors.find((b) => b.id === "default")!.cache.source).toBe("unknown");
+  });
+
+  it("never forwards AWS error text to the browser", async () => {
+    const denied = Object.assign(new Error("User: arn:aws:sts::111122223333:assumed-role/x is not authorized"), { name: "AccessDenied" });
+    const { res, body } = await run(live, deps({ awsEnv: () => env, awsClient: () => fakeAws({ fail: denied }).client }));
+    expect(res.status).toBe(502);
+    expect(JSON.stringify(body)).not.toMatch(/111122223333|assumed-role/);
+    expect(body.error).toMatch(/denied the read/);
+  });
+});
+
+describe("aws reader", () => {
+  it("parses env: valid ids only, at most five", () => {
+    const e = readAwsEnv({ AWS_ROLE_ARN: " arn:aws:iam::1:role/x ", DEMO_DISTRIBUTION_IDS: `${ID}, bad id,e1lower, E2ABCDEFGHIJKL,E3ABCDEFGHIJKL,E4ABCDEFGHIJKL,E5ABCDEFGHIJKL,E6ABCDEFGHIJKL` });
+    expect(e.roleArn).toBe("arn:aws:iam::1:role/x");
+    expect(e.ids).toHaveLength(5);
+    expect(e.ids).not.toContain("bad id");
+    expect(readAwsEnv({}).ids).toEqual([]);
+  });
+
+  it("finds custom cache policy ids only (managed ones are known), capped and sanitized", () => {
+    const dist = { DistributionConfig: smallEstate().DistributionConfig };
+    expect(customPolicyIds(dist)).toEqual([CUSTOM_POLICY]);
+    expect(customPolicyIds({})).toEqual([]);
+    expect(customPolicyIds({ DistributionConfig: { DefaultCacheBehavior: { CachePolicyId: "../../x" } } })).toEqual([]);
+  });
+
+  it("refuses an invalid id before touching the client", async () => {
+    const aws = fakeAws();
+    await expect(readDistribution(aws.client, "x; DROP")).rejects.toBeInstanceOf(AwsReadError);
+    expect(aws.sent).toEqual([]);
+  });
+
+  it("maps error names to safe messages", () => {
+    for (const [name, status] of [["NoSuchDistribution", 404], ["AccessDenied", 502], ["CredentialsProviderError", 502], ["TimeoutError", 504], ["Whatever", 502]] as const) {
+      const e = mapAwsError(Object.assign(new Error("arn:aws:iam::111122223333:role/secret"), { name }));
+      expect(e.status).toBe(status);
+      expect(e.message).not.toMatch(/111122223333/);
+    }
+  });
+
+  it("lists allowlisted distributions with a reason for each one it could not read", async () => {
+    const mixed: CloudFrontLike = {
+      async send(command) {
+        const input = (command as { input: { Id: string } }).input;
+        if (input.Id === "E2BADBADBADBAD") throw Object.assign(new Error("x"), { name: "NoSuchDistribution" });
+        return { Distribution: { Id: input.Id, DomainName: "d1.cloudfront.net", DistributionConfig: { Comment: "Acme\u0007 demo", Aliases: { Items: ["shop.example.com"] } } } };
+      },
+    };
+    const out = await listDistributions(mixed, [ID, "E2BADBADBADBAD"]);
+    expect(out.distributions).toEqual([{ id: ID, domainName: "d1.cloudfront.net", aliases: ["shop.example.com"], comment: "Acme demo" }]);
+    expect(out.unavailable).toEqual([{ id: "E2BADBADBADBAD", reason: "That distribution does not exist in the sandbox account." }]);
+  });
+});
+
+describe("status and listing endpoints", () => {
+  it("status reports model and AWS configuration without leaking values", async () => {
+    const res = handleStatus(deps({ modelStatus: () => ({ enabled: true, id: "anthropic/claude-sonnet-5.5" }), awsEnv: () => ({ roleArn: "arn:aws:iam::1:role/x", ids: [ID] }) }));
+    const body = await res.json();
+    expect(body).toEqual({ model: { enabled: true, id: "anthropic/claude-sonnet-5.5" }, aws: { configured: true } });
+    expect(JSON.stringify(body)).not.toContain("arn:aws");
+  });
+
+  it("listing degrades gracefully when AWS is not configured, and when the read itself fails", async () => {
+    const none = await (await handleListDistributions(deps())).json();
+    expect(none).toMatchObject({ available: false, distributions: [] });
+    const env = { roleArn: "arn:aws:iam::1:role/x", ids: [ID] };
+    const broken = await (await handleListDistributions(deps({ awsEnv: () => env, awsClient: () => fakeAws({ fail: Object.assign(new Error("x"), { name: "ExpiredToken" }) }).client }))).json();
+    expect(broken.available).toBe(false);
+    expect(broken.unavailable[0].reason).toMatch(/Could not assume the AWS role/);
+    const ok = await (await handleListDistributions(deps({ awsEnv: () => env, awsClient: () => fakeAws().client }))).json();
+    expect(ok.available).toBe(true);
+    expect(ok.distributions[0].id).toBe(ID);
+  });
+});
