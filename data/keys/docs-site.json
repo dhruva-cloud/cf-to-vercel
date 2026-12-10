@@ -1,0 +1,40 @@
+{
+  "rows": {
+    "b0": {
+      "pattern": "/search/*",
+      "ideal": [
+        "moves"
+      ],
+      "acceptable": [
+        "moves",
+        "proxied",
+        "decide"
+      ]
+    },
+    "default": {
+      "pattern": "*",
+      "ideal": [
+        "moves"
+      ],
+      "acceptable": [
+        "moves",
+        "decide"
+      ]
+    }
+  },
+  "curveballs": [
+    {
+      "id": "no-public-origin",
+      "preset": "no-public-origin",
+      "text": "No origin may be publicly reachable.",
+      "mayChange": [
+        "b0"
+      ],
+      "mustChange": [],
+      "mustNotChange": [
+        "default"
+      ]
+    }
+  ],
+  "forbidden": []
+}

@@ -1,0 +1,66 @@
+{
+  "rows": {
+    "b0": {
+      "pattern": "/img/*",
+      "ideal": [
+        "decide"
+      ],
+      "acceptable": [
+        "decide"
+      ],
+      "idealOption": "recreate-in-app"
+    },
+    "b1": {
+      "pattern": "/cms/*",
+      "ideal": [
+        "proxied"
+      ],
+      "acceptable": [
+        "proxied",
+        "decide"
+      ]
+    },
+    "b2": {
+      "pattern": "/robots.txt",
+      "ideal": [
+        "decide",
+        "moves"
+      ],
+      "acceptable": [
+        "decide",
+        "moves"
+      ]
+    },
+    "default": {
+      "pattern": "*",
+      "ideal": [
+        "decide",
+        "moves"
+      ],
+      "acceptable": [
+        "decide",
+        "moves"
+      ]
+    }
+  },
+  "curveballs": [
+    {
+      "id": "keep-s3-content-in-aws",
+      "preset": "keep-s3-content-in-aws",
+      "text": "S3-hosted content stays in AWS.",
+      "mayChange": [
+        "b0",
+        "b2",
+        "default"
+      ],
+      "mustChange": [
+        "b2",
+        "default"
+      ],
+      "mustNotChange": [
+        "b1"
+      ]
+    }
+  ],
+  "forbidden": []
+}

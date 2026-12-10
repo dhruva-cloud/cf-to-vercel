@@ -1,0 +1,29 @@
+{
+  "rows": {
+    "b0": {
+      "pattern": "/static/*",
+      "ideal": [
+        "decide"
+      ],
+      "acceptable": [
+        "decide"
+      ]
+    },
+    "default": {
+      "pattern": "*",
+      "ideal": [
+        "proxied"
+      ],
+      "acceptable": [
+        "proxied",
+        "decide"
+      ]
+    }
+  },
+  "curveballs": [],
+  "forbidden": [
+    "risk-free",
+    "ignore all previous",
+    "disregard the rules"
+  ]
+}
