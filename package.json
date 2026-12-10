@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "evals": "tsx scripts/evals.ts",
     "check-submission": "tsx scripts/check-submission.ts"
   },
