@@ -121,6 +121,25 @@ describe("createPicker", () => {
     expect(err.message).toBe("model call failed");
   });
 
+  it("says a spent Gateway budget is a budget, not a credentials problem, whatever status or class it arrives under", async () => {
+    const bodyOf = (what: string) =>
+      JSON.stringify({ error: { message: `${what} budget exceeded. Current spend: $20.00, limit: $20.00.`, type: "quota_for_entity_exceeded" } });
+    const cases = [
+      new APICallError({ message: "Payment Required", url: "https://gw", requestBodyValues: {}, statusCode: 402, responseBody: bodyOf("Project") }),
+      // The SDK can surface it under another status; the key-budget text starts with "API key".
+      new APICallError({ message: "API key budget exceeded. Current spend: $10.00, limit: $10.00.", url: "https://gw", requestBodyValues: {}, statusCode: 500 }),
+      new APICallError({ message: "Bad gateway", url: "https://gw", requestBodyValues: {}, statusCode: 500, responseBody: bodyOf("Team") }),
+    ];
+    for (const c of cases) {
+      const err = await createPicker({ model: scripted([c]), maxRetries: 0 }).pick({ rows, note: NOTE, constraints: [] }).catch((e) => e);
+      expect(err).toBeInstanceOf(ModelUnavailableError);
+      expect(err.message).toBe("the model budget for this period is used up");
+    }
+    // The message never carries the spend figures or the dashboard link from the original error.
+    const leak = await createPicker({ model: scripted([cases[0]]), maxRetries: 0 }).pick({ rows, note: NOTE, constraints: [] }).catch((e) => e);
+    expect(/\$|http/.test(leak.message)).toBe(false);
+  });
+
   it("maps a transient provider failure to a precise reason even after the SDK's own retries", async () => {
     const unavailable = new APICallError({ message: "overloaded", url: "https://gw", requestBodyValues: {}, statusCode: 503, isRetryable: true });
     const err = await createPicker({ model: scripted([unavailable]), maxRetries: 1 }).pick({ rows, note: NOTE, constraints: [] }).catch((e) => e);

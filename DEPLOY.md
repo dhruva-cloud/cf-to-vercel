@@ -64,17 +64,24 @@ A public URL that can spend money needs a ceiling. Do all three, and test them.
    then **Review Changes** and **Publish**. Per Vercel's docs, rate limiting is available on every plan; Hobby
    gets one rate-limit rule per project and windows between 10 seconds and 10 minutes. Counters are kept per
    region, so treat the number as approximate.
-2. **Set an AI Gateway budget.** A budget can cover the team, a project or an API key
-   (`vercel ai-gateway budgets set project <name> --limit <dollars> --refresh-period monthly`, or the
-   dashboard). It is a **soft cap**: the request that crosses the limit still completes. Which kind of
-   request counts toward which scope depends on how it authenticates, and the docs say OIDC tokens never
-   count toward a *user* budget. This was not verified for project budgets, so after your first run, look at
-   the spend display and confirm it moves.
+2. **Set an AI Gateway budget.** A budget can cover the team, a project, an API key or a team member, and
+   which ones apply depends on how a request authenticates. A deployment on Vercel authenticates with its
+   project's OIDC token and holds no key, so the budgets that see it are the **project** budget (the docs say
+   it counts OIDC tokens from that project's deployments) and the **team** budget. API key and user budgets
+   never see it. Set a project budget in the dashboard (AI Gateway > Budgets > Projects) or with the CLI,
+   for example `vercel ai-gateway budgets set project <name> --amount 20 --refresh-period monthly`. Older
+   Vercel pages show `--limit` for the same flag, so check `vercel ai-gateway budgets set --help` for your
+   version. It is a **soft cap**: the check runs at the start of each request, so the request that crosses
+   the limit still completes and later ones are rejected with HTTP 402. A change can take a few minutes to
+   apply. This is documented but has not been observed on a real deployment, so after your first model run,
+   open the Budgets page and confirm the project's spend moves.
 3. **Know the kill switch.** Set `DEMO_MODEL_ENABLED=false` and redeploy to make the app rules-only
    immediately. The public demo then still works.
 
 When the rate limit trips, the page says "Too many assessments in a short time. Wait a minute, then run it
-again."
+again." When a budget is spent, the Gateway refuses the model call with HTTP 402, and the app shows the rules-only
+result with a banner that says "the model budget for this period is used up". That mapping is tested against
+mock errors shaped like the documented response; a real 402 has not been seen.
 
 ## 6. Share the right URL
 

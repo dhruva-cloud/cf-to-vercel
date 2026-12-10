@@ -42,7 +42,7 @@ export interface ModelStatus {
 
 /**
  * Whether the model path should run in this deployment. DEMO_MODEL_ENABLED=false is a kill switch
- * for the public demo (a Gateway budget is the real cap; this only stops spending sooner).
+ * for the public demo (a Gateway budget is the real, if soft, cap; this only stops spending sooner).
  */
 export function modelStatus(env: Record<string, string | undefined> = process.env): ModelStatus {
   if (env.DEMO_MODEL_ENABLED === "false") {

@@ -36,7 +36,14 @@ function unavailable(e: unknown): ModelUnavailableError {
   const name = err instanceof Error ? err.name : "";
   const msg = err instanceof Error ? err.message : "";
   const status = APICallError.isInstance(err) ? err.statusCode : undefined;
+  const body = APICallError.isInstance(err) && typeof err.responseBody === "string" ? err.responseBody : "";
   if (/abort|timeout/i.test(name) || /abort|timed? ?out/i.test(msg)) return new ModelUnavailableError("model call timed out");
+  // A spent AI Gateway budget answers 402 with type quota_for_entity_exceeded, and the SDK may surface it under
+  // another status or class. This check comes before the credentials one because the key-budget message
+  // starts with "API key", which would otherwise read as a credentials problem.
+  if (status === 402 || /quota_for_entity_exceeded|budget exceeded/i.test(`${msg} ${body}`)) {
+    return new ModelUnavailableError("the model budget for this period is used up");
+  }
   if (status === 401 || status === 403 || /api key|authenticat|unauthori|oidc|credential/i.test(msg)) {
     return new ModelUnavailableError("AI Gateway credentials missing or rejected");
   }
