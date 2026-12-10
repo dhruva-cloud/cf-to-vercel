@@ -10,6 +10,8 @@ const markup = `<span data-todo="` + "author" + `">`;
 const akia = "AKI" + "A" + "ABCDEFGHIJKLMNOP";
 const pem = "-----BEGIN " + "RSA PRIVATE KEY-----";
 const jwt = ["eyJ" + "hbGciOiJSUzI1NiJ9", "eyJ" + "zdWIiOiJ0ZXN0In0", "c2lnbmF0dXJlLWJ5dGVz"].join(".");
+const gatewayKey = "AI_GATEWAY_API_" + "KEY=abcdefghijklmnopqrstuvwx";
+const awsSecret = "aws_secret_access_" + "key = abcdefghijklmnopqrstuvwxyz0123456789ABCD";
 
 describe("scanText", () => {
   it("flags author placeholders in prose and in markup, with line numbers", () => {
@@ -25,8 +27,8 @@ describe("scanText", () => {
       `key = ${akia}`,
       pem,
       `token ${jwt}`,
-      `AI_GATEWAY_API_KEY=abcdefghijklmnopqrstuvwx`,
-      `aws_secret_access_key = abcdefghijklmnopqrstuvwxyz0123456789ABCD`,
+      gatewayKey,
+      awsSecret,
       `arn:aws:iam::${"9".repeat(12)}:role/x`,
     ].join("\n");
     const f = scanText("x.txt", text).filter((x) => x.kind === "secret");
