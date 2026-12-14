@@ -1,7 +1,7 @@
 import { Frame } from "@/components/Frame";
 import { Workbench } from "@/components/Workbench";
 import { assess } from "@/lib/engine/assess";
-import { SCENARIOS } from "@/lib/scenarios";
+import { SCENARIOS, assessInputFor } from "@/lib/scenarios";
 
 /**
  * The first view is computed on the server from the rules alone, so the page opens with a real result,
@@ -11,8 +11,7 @@ import { SCENARIOS } from "@/lib/scenarios";
 export default async function Home() {
   const first = SCENARIOS[0];
   const initial = await assess({
-    config: first.config,
-    note: first.note,
+    ...assessInputFor(first),
     rulesOnlyReason: "This is the rules-only starting view. Run the assessment to add the model's picks.",
   });
   const scenarios = SCENARIOS.map(({ id, title, summary, note }) => ({ id, title, summary, note }));

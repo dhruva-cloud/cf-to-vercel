@@ -19,6 +19,9 @@ import acme from "../data/keys/acme-retail.json";
 import docs from "../data/keys/docs-site.json";
 import injection from "../data/keys/injection.json";
 import media from "../data/keys/media-publisher.json";
+import northwind1 from "../data/keys/northwind-tier1.json";
+import northwind2 from "../data/keys/northwind-tier2.json";
+import northwind3 from "../data/keys/northwind-tier3.json";
 import priv from "../data/keys/private-api.json";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -31,6 +34,9 @@ for (const f of [".env.local", ".env"]) {
 }
 
 const KEYS = {
+  "northwind-tier1": northwind1,
+  "northwind-tier2": northwind2,
+  "northwind-tier3": northwind3,
   "acme-retail": acme,
   "docs-site": docs,
   "media-publisher": media,

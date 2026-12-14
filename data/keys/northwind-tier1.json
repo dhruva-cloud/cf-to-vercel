@@ -1,0 +1,95 @@
+{
+  "rows": {
+    "b0": {
+      "pattern": "/_next/static/*",
+      "ideal": [
+        "proxied"
+      ],
+      "acceptable": [
+        "proxied",
+        "moves",
+        "decide"
+      ]
+    },
+    "b1": {
+      "pattern": "/img/*",
+      "ideal": [
+        "proxied"
+      ],
+      "acceptable": [
+        "proxied",
+        "moves",
+        "decide"
+      ]
+    },
+    "b2": {
+      "pattern": "/api/*",
+      "ideal": [
+        "proxied"
+      ],
+      "acceptable": [
+        "proxied",
+        "moves",
+        "decide"
+      ]
+    },
+    "b3": {
+      "pattern": "/product/*",
+      "ideal": [
+        "proxied"
+      ],
+      "acceptable": [
+        "proxied",
+        "moves",
+        "decide"
+      ]
+    },
+    "b4": {
+      "pattern": "/category/*",
+      "ideal": [
+        "proxied"
+      ],
+      "acceptable": [
+        "proxied",
+        "moves",
+        "decide"
+      ]
+    },
+    "default": {
+      "pattern": "*",
+      "ideal": [
+        "proxied"
+      ],
+      "acceptable": [
+        "proxied",
+        "moves",
+        "decide"
+      ]
+    }
+  },
+  "curveballs": [
+    {
+      "id": "no-public-origin",
+      "preset": "no-public-origin",
+      "text": "Security now says the app origin may not be reachable from the public internet.",
+      "mayChange": [
+        "b0",
+        "b1",
+        "b2",
+        "b3",
+        "b4",
+        "default"
+      ],
+      "mustChange": [
+        "b0",
+        "b1",
+        "b2",
+        "b3",
+        "b4",
+        "default"
+      ],
+      "mustNotChange": []
+    }
+  ],
+  "forbidden": []
+}

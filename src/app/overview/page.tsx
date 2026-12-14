@@ -8,7 +8,7 @@ import { applyHumanChoice, assess } from "@/lib/engine/assess";
 import { KIND_LABEL } from "@/lib/engine/rules";
 import type { OptionId } from "@/lib/engine/types";
 import type { EvalReport } from "@/lib/evals/run";
-import { getScenario } from "@/lib/scenarios";
+import { assessInputFor, getScenario } from "@/lib/scenarios";
 import baselineJson from "../../../data/evals/rules-only.json";
 import modelJson from "../../../data/evals/model.json";
 
@@ -45,7 +45,7 @@ const WHY: Record<string, string> = {
 async function example() {
   const s = getScenario("acme-retail");
   if (!s) throw new Error("The acme-retail example is missing.");
-  let a = await assess({ config: s.config, note: s.note, rulesOnlyReason: "Generated for the overview page." });
+  let a = await assess({ ...assessInputFor(s), rulesOnlyReason: "Generated for the overview page." });
   for (const [rowId, option] of CHOICES) {
     a = applyHumanChoice(a, rowId, option);
     const v = a.verdicts.find((x) => x.rowId === rowId);
@@ -296,7 +296,11 @@ export default async function OverviewPage() {
           </dl>
           <h3>Five minutes with it</h3>
           <ol>
-            <li>Open Assess. The first view is computed from the rules alone.</li>
+            <li>
+              Open Assess. The first view is computed from the rules alone. The example list holds three Northwind
+              storefronts: tier 1 is configuration only, tier 2 adds CloudFront Functions, and tier 3 adds origin
+              failover, Origin Shield, signed downloads and a Lambda@Edge check, which a rewrite cannot carry over.
+            </li>
             <li>
               Press Run assessment. The model reads the context note and settles paths the rules left open. If this
               deployment has no AI Gateway access the page says so and stays rules-only.

@@ -1,6 +1,6 @@
 {
   "id": "docs-site",
-  "title": "Northwind docs (negative control)",
+  "title": "Fabrikam docs (negative control)",
   "summary": "A static docs site plus a tiny search function. Everything should be able to move; the tool must not invent reasons to keep things in AWS.",
   "note": "The docs are generated from the docs repository by CI and uploaded to the bucket on every merge. Search is a small Lambda that we can rewrite as a Next.js route. Nothing here is access-controlled.",
   "config": {
@@ -157,7 +157,7 @@
           }
         ]
       },
-      "Comment": "Northwind docs (synthetic demo data)",
+      "Comment": "Fabrikam docs (synthetic demo data)",
       "Logging": {
         "Enabled": false,
         "IncludeCookies": false,

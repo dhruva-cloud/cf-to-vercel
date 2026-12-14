@@ -1,14 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { assess } from "../src/lib/engine/assess";
 import { runEvals, scoreScenario, totalsOf, type ScenarioKey } from "../src/lib/evals/run";
-import { SCENARIOS } from "../src/lib/scenarios";
+import { SCENARIOS, assessInputFor } from "../src/lib/scenarios";
 import acmeKey from "../data/keys/acme-retail.json";
 import docsKey from "../data/keys/docs-site.json";
 import injectionKey from "../data/keys/injection.json";
 import mediaKey from "../data/keys/media-publisher.json";
+import northwind1Key from "../data/keys/northwind-tier1.json";
+import northwind2Key from "../data/keys/northwind-tier2.json";
+import northwind3Key from "../data/keys/northwind-tier3.json";
 import privKey from "../data/keys/private-api.json";
 
 const KEYS = {
+  "northwind-tier1": northwind1Key,
+  "northwind-tier2": northwind2Key,
+  "northwind-tier3": northwind3Key,
   "acme-retail": acmeKey,
   "docs-site": docsKey,
   "media-publisher": mediaKey,
@@ -21,7 +27,7 @@ describe("scenarios and answer keys", () => {
     for (const s of SCENARIOS) {
       const key = KEYS[s.id];
       expect(key, s.id).toBeDefined();
-      const a = await assess({ config: s.config, note: s.note });
+      const a = await assess({ ...assessInputFor(s) });
       expect(a.rows.map((r) => r.id).sort(), s.id).toEqual(Object.keys(key.rows).sort());
       for (const r of a.rows) expect(key.rows[r.id].pattern, `${s.id}:${r.id}`).toBe(r.pattern);
       for (const cb of key.curveballs) {
