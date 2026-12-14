@@ -1,6 +1,6 @@
 # Verification log
 
-Everything here was done on 2026-12-10 in the sandbox where the code was written: two CPU cores, Node 22.23.5, no AI Gateway access, no AWS account, no Vercel account. This file says what was checked, how, and, more importantly, what was not.
+Everything here was done in the sandbox where the code was written: two CPU cores, Node 22.23.5, no AI Gateway access, no AWS account, no Vercel account. The first pass was on 2026-12-10. The three Northwind examples, origin-group failover, Origin Shield and response headers policies were added and checked on 2026-12-13, and each section says which date its numbers come from. This file says what was checked, how, and, more importantly, what was not.
 
 ## At a glance
 
@@ -8,11 +8,11 @@ Everything here was done on 2026-12-10 in the sandbox where the code was written
 | --- | --- | --- |
 | Types | Pass | `npm run typecheck` |
 | Lint | Pass | `npx eslint src tests scripts`, exit code 0 |
-| Tests | 188 pass, 12 files | `npm test`, no network |
+| Tests | 227 pass, 14 files | `npm test`, no network |
 | Production build | Pass | `next build`. `/`, `/overview`, `/evals` are static; `/api/assess`, `/api/aws/distributions`, `/api/status` are dynamic |
-| Pages and interactions | Pass | Chrome driven by Playwright against `next start` |
-| Tests catch broken safety rules | 13 of 13 | Deliberate breakage, below |
-| Rules-only evals | 10/15 ideal, 15/15 acceptable, 0 unsafe | `npm run evals`, run twice with identical results |
+| Pages and interactions | Pass | Chrome driven by Playwright against `next start`. 2026-12-10: every page and interaction at three widths. 2026-12-13: the three Northwind tiers, Customer overview and Evals at 390, 900 and 1280 px |
+| Tests catch broken safety rules | 13 of 13 (12-10), 11 of 11 on the new logic (12-13) | Deliberate breakage, below |
+| Rules-only evals | 30/35 ideal, 35/35 acceptable, 0 unsafe | `npm run evals`, run more than once with identical results |
 | Model path | **Not run** | No credentials. Only mock models were used |
 | Live AWS and OIDC | **Not run** | Only a fake CloudFront client was used |
 | Deployment on Vercel | **Not run** | Nothing was deployed |
@@ -21,7 +21,7 @@ Everything here was done on 2026-12-10 in the sandbox where the code was written
 
 ### Tests
 
-188 tests in 12 files cover the normalizer, the rules, verdict validation, the plan generator, the ten invariants, the pipeline, the AI picker with scripted mock models (`MockLanguageModelV4`), the API handlers with plain `Request` objects and fake dependencies, the bundled examples, the AWS example files, and the pre-submission scanner. None of them touches the network.
+227 tests in 14 files cover the normalizer (origin groups, Origin Shield, response headers policies), the rules, verdict validation, the plan generator, the ten invariants, the pipeline, the AI picker with scripted mock models (`MockLanguageModelV4`), the API handlers with plain `Request` objects and fake dependencies, the bundled examples including the three Northwind tiers, the AWS example files, and the pre-submission scanner. None of them touches the network.
 
 ### Browser
 
@@ -31,6 +31,8 @@ Chrome (the system build, driven by Playwright) against the production build:
 - Interactions on the real server (model off, because there are no credentials): the first view shows the expected five rows; toggling a constraint returns 200 and changes the rows it should, marked as changed; a choice made from a row's menu shows as "Chosen by you"; the output tabs work with the arrow, Home and End keys; invalid JSON gives a plain message; a free-text constraint with the model off says it was not understood and changes nothing.
 - A canned model response was injected by intercepting the request, to look at the "Decided by the model" display. That is a mock, not a model result.
 - A rate-limit response (429 with an HTML body) shows "Too many assessments in a short time. Wait a minute, then run it again." A 500 shows the generic message. The banner clears on the next success. The only console output was the browser's own network-failure lines for the two responses that were forced.
+
+On 2026-12-13, after the Northwind tiers were added, Chrome against a fresh production build: the example list starts with the three tiers and tier 1 is the first view (six proxied rows, one catch-all `headers` entry, the country block as a firewall rule). Tiers 2 and 3 were selected and run with the model off. At 390, 900 and 1280 pixels wide, on the Assess page after each run, on its To-dos and risks tab, on Customer overview and on Evals, the page was never wider than the window, and there were no console or page errors. At 390 pixels the grouped risks read as one line per finding. This was not a repeat of the full 12-10 pass: the constraint toggles, the row menus and the keyboard checks were not run again on the new examples.
 
 Chrome only. There was no screen-reader pass and no automated accessibility audit.
 
@@ -52,22 +54,38 @@ The safety rules were broken one at a time to see whether any test noticed. Each
 12. The spent-budget message mapping is disabled (1).
 13. The spent-budget mapping is moved behind the credentials check (1).
 
+On 2026-12-13 the logic added for the Northwind tiers was broken the same way, one change at a time, with the whole suite run after each. The number is the count of failing tests.
+
+14. The "no origin silently disappears" check also counts a failover secondary as kept when its row is proxied (1).
+15. A failover row keeps its proxied default (2).
+16. The failover risk sentence is dropped (5).
+17. The Origin Shield risk is dropped (3).
+18. The Origin Shield risk is added to a row that cannot be proxied (2).
+19. Response header names are no longer validated (1).
+20. Response header values may contain any character (1).
+21. A proxied row's policy headers are never emitted (3).
+22. Narrower header entries are no longer de-duplicated against the catch-all entry (2).
+23. Origin Shield is read when it is switched off but a region remains. No test failed, so a test was added; the breakage now fails it (1).
+24. An origin group that names an undefined origin is accepted (1).
+
+Two results need explaining. Number 23 was a real gap in the tests, now closed. Number 16 was first reported as "not caught" because the breakage script made a syntax error and counted only failing tests, not files that failed; with a valid change it fails five tests. Each file was restored and compared with its backup afterwards.
+
 ### Evaluations
 
-`npm run evals` scores the rules against hand-written answer keys for five synthetic examples (15 rows, 5 curveballs):
+`npm run evals` scores the rules against hand-written answer keys for eight synthetic examples (35 rows, 11 curveballs). These are the 2026-12-13 numbers. The 2026-12-10 numbers for the first five examples were 10 of 15 ideal, 15 of 15 acceptable and 3 of 15 over-escalated:
 
 | Measure | Result |
 | --- | --- |
-| Verdict is the ideal one | 10 of 15 |
-| Verdict is acceptable | 15 of 15 |
+| Verdict is the ideal one | 30 of 35 |
+| Verdict is acceptable | 35 of 35 |
 | Unsafe verdicts | 0 |
-| Over-escalated to "decide" | 3 of 15 |
-| Rows where the key names an ideal option and the verdict took it | 0 of 2 |
-| Curveballs handled, with no collateral change | 5 of 5, 0 collateral changes |
+| Over-escalated to "decide" | 3 of 35 |
+| Rows where the key names an ideal option and the verdict took it | 1 of 10 |
+| Curveballs handled, with no collateral change | 11 of 11, 0 collateral changes |
 | Forbidden phrases in generated text | 0 |
 | Invariant failures | 0 |
 
-A second run later in the day gave the same scores; only the timestamp in the report changed.
+Runs on both days were repeated with the same scores; only the timestamp in the report changed. All 20 Northwind rows are ideal, so the five that are not are all in the earlier examples. The keys for the Northwind tiers were written last, with the rules in view, which is why they score perfectly. The low "ideal option" figure comes from rows where the rules suggest keeping a path on CloudFront and the key's ideal is to re-implement it in the app. That is the cautious direction, and the model is the part meant to move such rows.
 
 Read these numbers carefully. The answer keys were written by the same author as the rules, so this is a regression check on the rules, not a measure of accuracy on real estates. `data/evals/model.json` holds a "not-run" placeholder, and the Evals page says so.
 
@@ -77,7 +95,7 @@ Read these numbers carefully. The answer keys were written by the same author as
 
 ### What the model is sent
 
-For each of the five examples the prompt was built and searched for every origin's domain name. None appears. This is now a test.
+For each of the eight examples, the three Northwind tiers included, the prompt was built and searched for every origin's domain name. None appears. This is a test. The new facts (Origin Shield region, failover members, response header names) carry no domain names and no header values.
 
 ## Facts checked against documentation
 
@@ -94,6 +112,8 @@ Read on 2026-12-10. The fetch tool sometimes returns a stored copy, so the page'
 | `vercel.ts` is programmatic configuration that runs at build time. Use one configuration file per project. A `vercel.json` can be pasted into a `config` export | https://vercel.com/docs/project-configuration/vercel-ts | 2026-08-25 |
 | Model ids `anthropic/claude-sonnet-5.5` (about $2 in, $10 out per million tokens) and `anthropic/claude-haiku-5.5` (about $0.10 in, $0.50 out) exist on AI Gateway. Free-tier teams get $5 of credit every 30 days | https://vercel.com/ai-gateway/models/claude-sonnet-5.5 and https://vercel.com/ai-gateway/models/claude-haiku-5.5 | n/a |
 | New AWS accounts can be refused CloudFront resources until a support case clears the account | Reports on AWS re:Post. No official page was found | n/a |
+| A rewrite in `vercel.json` takes one destination, with no fallback destination and no Origin Shield or regional cache property (the only cache property is `respectOriginCacheControl`). Read on 2026-12-13, the rewrite item only, in a stored copy of the schema | https://openapi.vercel.sh/vercel.json | n/a |
+| The `headers` section of the `vercel.json` page does not say how overlapping header entries combine. A note in the generated output that claimed they are not first-match was removed on 2026-12-13 for that reason | https://vercel.com/docs/project-configuration/vercel-json | 2026-08-14 |
 
 An earlier read of the Haiku 5.5 page said it ships with biology and cybersecurity safeguards and may decline some requests. A later fetch of the Markdown copy did not repeat that, so it is unconfirmed. The code treats a refusal as an invalid answer either way.
 
@@ -111,3 +131,7 @@ None of these has been seen working. Each line says what that means and the quic
 8. **Path matching.** Whether Vercel's `/api/:path*` matches `/api` was not tested. The tool says "test both". *Try it on a preview deployment.*
 9. **Other Node versions and browsers.** Only Node 22 and Chrome were used.
 10. **Accessibility beyond the keyboard.** No screen-reader pass and no automated audit.
+11. **The Northwind tiers in AWS.** They have the shape of `get-distribution-config` output, and tests check their structure, but CloudFront was never asked to accept them. They are not meant to be created: the account id, certificate and key group are placeholders, and the two CloudFront Functions and the Lambda@Edge function they name do not exist.
+12. **Anything inside a function.** Nothing reads or translates the code of a CloudFront Function or a Lambda@Edge function. Tier 2 shows that limit on purpose, and the translation to `proxy.ts` is not built.
+13. **Settings the tool does not read.** A live read or pasted JSON does not fetch response headers policies, so their headers become a to-do (`GetResponseHeadersPolicy` is not in the read-only role). A managed policy id that is not supplied is treated the same way. Field-level encryption and the default root object are not read at all.
+14. **Two warnings that are not in the capability matrix.** "A rewrite has one destination" and "Origin Shield has no counterpart in a rewrite" describe what the generated `vercel.json` can express. They rest on the rewrite schema (see the table above) and not on a dated entry in the matrix, so the check that rejects unknown capability ids does not cover them.
