@@ -30,6 +30,26 @@ export interface Origin {
   protocolPolicy?: "http-only" | "https-only" | "match-viewer";
   /** Names only. Values are never read: they are usually shared secrets. */
   customHeaderNames: string[];
+  /** Origin Shield: one extra CloudFront cache layer in a single region, in front of this origin. */
+  shield?: { region?: string };
+}
+
+/** An origin group: CloudFront retries the next member when the first answers with one of these codes. */
+export interface Failover {
+  groupId: string;
+  /** Primary first. */
+  members: string[];
+  statusCodes: number[];
+}
+
+/** What a behavior's response headers policy contributes. */
+export interface ResponseHeadersInfo {
+  policyId: string;
+  /** Set only when the policy's contents were available (a live read or a scenario file). */
+  name?: string;
+  headers?: { key: string; value: string }[];
+  /** Parts of the policy that were not translated, as short plain-text sentences. */
+  untranslated: string[];
 }
 
 export interface EdgeFunction {
@@ -52,13 +72,17 @@ export interface Behavior {
   /** CloudFront path pattern. The default behavior is `*`. */
   pattern: string;
   isDefault: boolean;
+  /** The origin that serves this path. For an origin group this is its primary member. */
   originId: string;
+  /** Set when the behavior targets an origin group; `originId` is then the group's first member. */
+  failover?: Failover;
   allowedMethods: string[];
   /** Trusted key groups / trusted signers enabled: viewers present signed URLs or cookies. */
   signed: boolean;
   edgeFunctions: EdgeFunction[];
   cache: CacheInfo;
   hasOriginRequestPolicy: boolean;
+  responseHeaders?: ResponseHeadersInfo;
 }
 
 export interface CustomError {
@@ -98,6 +122,21 @@ export interface ResolvedCachePolicy {
   minTtl?: number;
   defaultTtl?: number;
   maxTtl?: number;
+}
+
+/**
+ * Response headers policies resolved from AWS (policy id -> the `ResponseHeadersPolicyConfig`
+ * object that `GetResponseHeadersPolicy` returns). The distribution config only carries the id.
+ */
+export type ResolvedResponseHeadersPolicies = Record<string, unknown>;
+
+/**
+ * Policies that a saved scenario carries next to its distribution config, standing in for the
+ * lookups a live read would make. Saved scenarios stay readable offline this way.
+ */
+export interface ResolvedPolicies {
+  cachePolicies?: Record<string, ResolvedCachePolicy>;
+  responseHeadersPolicies?: ResolvedResponseHeadersPolicies;
 }
 
 export class ConfigError extends Error {

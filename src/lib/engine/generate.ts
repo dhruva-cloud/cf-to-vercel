@@ -171,10 +171,12 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
   const ttl: TtlItem[] = [];
   const todos: string[] = [];
   const notes: string[] = [];
-  const risks: string[] = [];
+  /** One entry per distinct sentence, with every path it applies to. */
+  const riskEntries: { patterns: string[]; text: string }[] = [];
   const controls: ControlItem[] = [];
   const counts: Record<Treatment, number> = { moves: 0, proxied: 0, stays: 0, decide: 0 };
   const referenced = new Set<string>();
+  let catchAllHeaders = false;
   const proxiedByOrigin = new Map<string, TranslatedPattern[]>();
   const hostnames = new Set<string>();
   const regions: string[] = [];
@@ -183,8 +185,27 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
   const domain = base ?? "example.com";
 
   const addRisk = (row: Row, text: string) => {
-    const line = `[${row.pattern}] ${text}`;
-    if (!risks.includes(line)) risks.push(line);
+    // A verdict carries a shortened copy of a row's risk; the two count as the same sentence.
+    const same = riskEntries.find((e) => e.text.startsWith(text) || text.startsWith(e.text));
+    if (!same) {
+      riskEntries.push({ patterns: [row.pattern], text });
+      return;
+    }
+    if (text.length > same.text.length) same.text = text;
+    if (!same.patterns.includes(row.pattern)) same.patterns.push(row.pattern);
+  };
+
+  /** One vercel.json `headers` entry per source; a second rule for the same path adds to it. */
+  const addHeaders = (source: string, list: { key: string; value: string }[]) => {
+    if (!list.length) return;
+    const entry = headers.find((h) => h.source === source);
+    if (!entry) {
+      headers.push({ source, headers: list.map((h) => ({ ...h })) });
+      return;
+    }
+    for (const h of list) {
+      if (!entry.headers.some((x) => x.key.toLowerCase() === h.key.toLowerCase())) entry.headers.push({ ...h });
+    }
   };
 
   for (const row of rows) {
@@ -225,7 +246,18 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
         }
         const tt = ttlFor(b);
         ttl.push({ rowId: row.id, pattern: row.pattern, note: tt.note, flagged: tt.flagged });
-        if (tt.header) headers.push({ source: t.source, headers: [tt.header] });
+        if (tt.header) addHeaders(t.source, [tt.header]);
+        const rh = b.responseHeaders;
+        if (rh) {
+          if (rh.headers && rh.headers.length) addHeaders(t.source, rh.headers);
+          else if (!rh.headers) {
+            todos.push(
+              `[${row.pattern}] A response headers policy (${rh.policyId}) is attached, but its contents were not read, so no headers were carried over. Copy its headers into vercel.json by hand.`,
+            );
+          }
+          for (const u of rh.untranslated) todos.push(`[${row.pattern}] Response headers policy: ${u}.`);
+          if (t.kind === "catch-all" && rh.headers?.length) catchAllHeaders = true;
+        }
         proxiedByOrigin.set(origin.id, [...(proxiedByOrigin.get(origin.id) ?? []), t]);
         if (origin.path) {
           addRisk(row, `CloudFront added OriginPath "${origin.path}" to origin requests; the rewrite keeps it in the destination.`);
@@ -236,6 +268,7 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
 
       case "stays": {
         referenced.add(origin.id);
+        for (const m of b.failover?.members ?? []) referenced.add(m);
         const label = hostLabel(row);
         const hostname = option === "dedicated-hostname" || option === "keep-in-aws" ? `${label}.${domain}` : undefined;
         stays.push({
@@ -265,6 +298,12 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
 
       case "moves": {
         moves.push({ rowId: row.id, pattern: row.pattern, origin: origin.domain, work: workFor(origin.kind, option) });
+        if (b.responseHeaders) {
+          const names = b.responseHeaders.headers?.map((h) => h.key).join(", ");
+          todos.push(
+            `[${row.pattern}] CloudFront adds response headers here through a policy${names ? ` (${names})` : " whose contents were not read"}. Set the same headers in the app (next.config headers() or proxy.ts) for what moves.`,
+          );
+        }
         if (option === "recreate-as-firewall-rule") {
           const pathCond =
             t && t.kind === "prefix"
@@ -285,13 +324,14 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
 
       case "decide": {
         referenced.add(origin.id);
+        for (const m of b.failover?.members ?? []) referenced.add(m);
         decisions.push({
           rowId: row.id,
           pattern: row.pattern,
           suggested: v.option ?? row.suggestedOption,
           options: row.options,
         });
-        for (const r of row.risks.slice(0, 2)) addRisk(row, r);
+        for (const r of row.risks.slice(0, 5)) addRisk(row, r);
         break;
       }
     }
@@ -390,6 +430,11 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
       "Vercel forwards visitor-identifying headers (x-forwarded-for, x-real-ip, x-forwarded-host, x-forwarded-proto) to the origin. Make each origin trust them only from Vercel.",
     );
   }
+  if (catchAllHeaders) {
+    notes.push(
+      'The `headers` entry for the catch-all source matches every path, including paths that other CloudFront behaviors served (for example /api/* or static assets), so check that every header is harmless there.',
+    );
+  }
   if (rewrites.length) {
     notes.push("Caching: for projects created on or after 2026-04-06 the CDN honors the origin's caching headers on external rewrites; older projects must opt in.");
   }
@@ -404,11 +449,19 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
   }
 
   const retiredOrigins = dist.origins.filter((o) => !referenced.has(o.id)).map((o) => o.id);
+  const risks = riskEntries.map((e) => `[${e.patterns.join(", ")}] ${e.text}`);
+
+  // vercel.json applies every matching `headers` entry. An entry whose headers are all in the catch-all
+  // entry already (same key, same value) changes nothing, so it is left out.
+  const catchAll = headers.find((h) => h.source === "/:path*");
+  const coveredBy = (e: HeaderEntry, c: HeaderEntry) =>
+    e.headers.every((h) => c.headers.some((x) => x.key.toLowerCase() === h.key.toLowerCase() && x.value === h.value));
+  const headerEntries = catchAll ? headers.filter((h) => h === catchAll || !coveredBy(h, catchAll)) : headers;
 
   const json: Record<string, unknown> = { $schema: SCHEMA_URL };
   if (rewrites.length) json.rewrites = rewrites;
   if (redirects.length) json.redirects = redirects;
-  if (headers.length) json.headers = headers;
+  if (headerEntries.length) json.headers = headerEntries;
 
   const rollout = buildRollout({
     dist,

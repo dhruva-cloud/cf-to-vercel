@@ -190,3 +190,84 @@ describe("constraints", () => {
     expect(r.because).toEqual(["keep-edge-logic-in-aws"]);
   });
 });
+
+describe("origin groups, Origin Shield, signed edge functions and response headers", () => {
+  const withGroup = (b: Omit<Parameters<typeof behavior>[0], "origin">, opts: { shield?: string } = {}) =>
+    rowsFor(
+      distConfig({
+        origins: [customOrigin("app", "origin.example.org", opts), s3Origin("snap", "snap.s3.us-east-1.amazonaws.com", { oac: "E1" })],
+        groups: [{ id: "g", members: ["app", "snap"] }],
+        default: behavior({ ...b, origin: "g" }),
+      }),
+    )[0];
+
+  it("a failover group takes away the automatic proxy default: a rewrite has one destination", () => {
+    const r = withGroup({});
+    expect(r.ruleDefault).toBe("decide");
+    expect(r.allowed).not.toContain("proxied");
+    expect(r.suggestedOption).toBe("keep-in-aws");
+    expect(r.options.map((o) => o.id)).toContain("proxy-via-rewrite"); // a person may still accept losing failover
+    expect(r.risks.join(" ")).toMatch(/one destination.*failover from "app" to "snap"/);
+    expect(r.facts.join(" ")).toMatch(/origin group "g" \(primary "app", then "snap" on 500, 502, 503, 504\)/);
+    expect(r.flags).toContain("origin-group-failover");
+  });
+
+  it("a failover group on a row that already needs a decision only adds the risk", () => {
+    const r = withGroup({ cfFunction: "gate" });
+    expect(r.ruleDefault).toBe("decide");
+    expect(r.options.map((o) => o.id)).toEqual(["keep-in-aws", "recreate-as-firewall-rule", "recreate-in-app"]);
+    expect(r.risks.join(" ")).toMatch(/one destination/);
+  });
+
+  it("Origin Shield is a fact on every row of that origin, and a risk when the row could be proxied", () => {
+    const proxied = single(customOrigin("o", "origin.example.org", { shield: "eu-west-1" }), { origin: "o" });
+    expect(proxied.ruleDefault).toBe("proxied");
+    expect(proxied.facts.join(" ")).toMatch(/Origin Shield is on for this origin \(eu-west-1\)/);
+    expect(proxied.risks.join(" ")).toMatch(/Origin Shield has no counterpart in a Vercel rewrite/);
+    expect(proxied.flags).toContain("origin-shield");
+
+    const gated = single(customOrigin("o", "origin.example.org", { shield: "eu-west-1" }), { origin: "o", cfFunction: "gate" });
+    expect(gated.facts.join(" ")).toMatch(/Origin Shield/);
+    expect(gated.risks.join(" ")).not.toMatch(/Origin Shield/); // no proxy option on this row, so the risk would not apply
+
+    const none = single(customOrigin("o", "origin.example.org"), { origin: "o" });
+    expect(none.facts.join(" ")).not.toMatch(/Origin Shield/);
+  });
+
+  it("a path that is both signed and behind an edge function keeps the signed warning", () => {
+    const r = single(customOrigin("o", "origin.example.org"), { origin: "o", cfFunction: "gate", signed: true });
+    expect(r.ruleDefault).toBe("decide");
+    expect(r.risks.join(" ")).toMatch(/also requires signed URLs or cookies/);
+    const plain = single(customOrigin("o", "origin.example.org"), { origin: "o", cfFunction: "gate" });
+    expect(plain.risks.join(" ")).not.toMatch(/signed/);
+  });
+
+  it("states what a response headers policy contributes, or that it was not read", () => {
+    const unread = single(customOrigin("o", "origin.example.org"), { origin: "o", headersPolicy: "pol-1" });
+    expect(unread.facts.join(" ")).toMatch(/Response headers policy pol-1 is attached; its contents were not read/);
+    expect(unread.flags).toContain("response-headers-unread");
+
+    const dist = normalizeDistribution(
+      distConfig({ origins: [customOrigin("o", "origin.example.org")], default: behavior({ origin: "o", headersPolicy: "pol-1" }) }),
+      { resolvedResponseHeadersPolicies: { "pol-1": { Name: "hdrs", SecurityHeadersConfig: { ContentTypeOptions: { Override: true } } } } },
+    ).dist;
+    const read = analyzeBehaviors(dist, [])[0];
+    expect(read.facts.join(" ")).toMatch(/Response headers policy "hdrs" adds 1 header\(s\): X-Content-Type-Options/);
+    expect(read.flags).not.toContain("response-headers-unread");
+  });
+
+  it("the no-public-origin constraint removes the proxy option from a failover row too", () => {
+    const rows = analyzeBehaviors(
+      normalizeDistribution(
+        distConfig({
+          origins: [customOrigin("app", "origin.example.org"), s3Origin("snap", "snap.s3.us-east-1.amazonaws.com", { oac: "E1" })],
+          groups: [{ id: "g", members: ["app", "snap"] }],
+          default: behavior({ origin: "g" }),
+        }),
+      ).dist,
+      ["no-public-origin"],
+    );
+    expect(rows[0].options.some((o) => o.treatment === "proxied")).toBe(false);
+    expect(rows[0].because).toContain("no-public-origin");
+  });
+});

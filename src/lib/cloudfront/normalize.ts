@@ -1,4 +1,5 @@
 import { MANAGED_CACHE_POLICIES } from "./managed-policies";
+import { flattenResponseHeadersPolicy } from "./response-headers";
 import {
   ConfigError,
   type Behavior,
@@ -6,10 +7,13 @@ import {
   type CustomError,
   type Distribution,
   type EdgeFunction,
+  type Failover,
   type NormalizeResult,
   type Origin,
   type OriginKind,
   type ResolvedCachePolicy,
+  type ResolvedResponseHeadersPolicies,
+  type ResponseHeadersInfo,
 } from "./types";
 
 type Raw = Record<string, unknown>;
@@ -29,6 +33,11 @@ const items = (v: unknown): Raw[] => {
 const strs = (v: unknown): string[] => {
   const list = obj(v).Items;
   return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : [];
+};
+
+const nums = (v: unknown): number[] => {
+  const list = obj(v).Items;
+  return Array.isArray(list) ? list.filter((x): x is number => typeof x === "number" && Number.isFinite(x)) : [];
 };
 
 const S3_REST = /\.s3([.-][a-z0-9-]+)?\.amazonaws\.com$/;
@@ -78,6 +87,7 @@ function normOrigin(o: Raw): Origin {
   const kind = classifyOrigin(o, domain);
   const custom = obj(o.CustomOriginConfig);
   const policy = str(custom.OriginProtocolPolicy);
+  const shield = obj(o.OriginShield);
   return {
     id: str(o.Id),
     domain,
@@ -92,6 +102,7 @@ function normOrigin(o: Raw): Origin {
     customHeaderNames: items(o.CustomHeaders)
       .map((h) => str(h.HeaderName))
       .filter(Boolean),
+    shield: shield.Enabled === true ? { region: str(shield.OriginShieldRegion) || undefined } : undefined,
   };
 }
 
@@ -156,24 +167,62 @@ function normCache(
   return { source: "unknown" };
 }
 
+/** Origin groups by id. A group's first member is its primary origin. */
+function normGroups(v: unknown, originIds: Set<string>): Map<string, Failover> {
+  const out = new Map<string, Failover>();
+  for (const g of items(v)) {
+    const groupId = str(g.Id);
+    const members = items(g.Members)
+      .map((m) => str(m.OriginId))
+      .filter(Boolean);
+    if (!groupId || members.length === 0) continue;
+    for (const m of members) {
+      if (!originIds.has(m)) {
+        throw new ConfigError(`Origin group "${groupId}" lists origin "${m}", which is not defined in Origins.`);
+      }
+    }
+    out.set(groupId, {
+      groupId,
+      members,
+      statusCodes: nums(obj(obj(g.FailoverCriteria).StatusCodes)),
+    });
+  }
+  return out;
+}
+
+function normResponseHeaders(b: Raw, policies: ResolvedResponseHeadersPolicies): ResponseHeadersInfo | undefined {
+  const policyId = str(b.ResponseHeadersPolicyId);
+  if (!policyId) return undefined;
+  const config = policies[policyId];
+  if (!isObj(config)) return { policyId, untranslated: [] };
+  const flat = flattenResponseHeadersPolicy(config);
+  return { policyId, name: flat.name, headers: flat.headers, untranslated: flat.untranslated };
+}
+
 const enabled = (v: unknown): boolean => obj(v).Enabled === true;
 
-function normBehavior(
-  b: Raw,
-  index: number,
-  isDefault: boolean,
-  resolved: Record<string, ResolvedCachePolicy>,
-): Behavior {
+interface Resolvers {
+  cachePolicies: Record<string, ResolvedCachePolicy>;
+  headerPolicies: ResolvedResponseHeadersPolicies;
+  groups: Map<string, Failover>;
+}
+
+function normBehavior(b: Raw, index: number, isDefault: boolean, r: Resolvers): Behavior {
+  const target = str(b.TargetOriginId);
+  // A behavior can target an origin group; the group's first member is the primary origin.
+  const failover = r.groups.get(target);
   return {
     id: isDefault ? "default" : `b${index}`,
     pattern: isDefault ? "*" : str(b.PathPattern),
     isDefault,
-    originId: str(b.TargetOriginId),
+    originId: failover ? failover.members[0] : target,
+    failover,
     allowedMethods: strs(b.AllowedMethods),
     signed: enabled(b.TrustedKeyGroups) || enabled(b.TrustedSigners),
     edgeFunctions: normEdge(b),
-    cache: normCache(b, resolved),
+    cache: normCache(b, r.cachePolicies),
     hasOriginRequestPolicy: !!str(b.OriginRequestPolicyId),
+    responseHeaders: normResponseHeaders(b, r.headerPolicies),
   };
 }
 
@@ -190,6 +239,7 @@ function normErrors(v: unknown): CustomError[] {
 
 export interface NormalizeOptions {
   resolvedCachePolicies?: Record<string, ResolvedCachePolicy>;
+  resolvedResponseHeadersPolicies?: ResolvedResponseHeadersPolicies;
 }
 
 /**
@@ -232,14 +282,18 @@ export function normalizeDistribution(
     );
   }
 
-  const resolved = opts.resolvedCachePolicies ?? {};
   const origins = rawOrigins.map(normOrigin);
+  const originIds = new Set(origins.map((o) => o.id));
+  const resolvers: Resolvers = {
+    cachePolicies: opts.resolvedCachePolicies ?? {},
+    headerPolicies: opts.resolvedResponseHeadersPolicies ?? {},
+    groups: normGroups(obj(cfg.OriginGroups), originIds),
+  };
   const behaviors = [
-    ...rawBehaviors.map((b, i) => normBehavior(b, i, false, resolved)),
-    normBehavior(cfg.DefaultCacheBehavior as Raw, rawBehaviors.length, true, resolved),
+    ...rawBehaviors.map((b, i) => normBehavior(b, i, false, resolvers)),
+    normBehavior(cfg.DefaultCacheBehavior as Raw, rawBehaviors.length, true, resolvers),
   ];
 
-  const originIds = new Set(origins.map((o) => o.id));
   for (const b of behaviors) {
     if (!originIds.has(b.originId)) {
       throw new ConfigError(

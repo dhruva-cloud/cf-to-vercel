@@ -163,3 +163,71 @@ describe("limits and consistency", () => {
     ).toThrow(/larger than this demo accepts/);
   });
 });
+
+describe("origin groups, Origin Shield and response headers policies", () => {
+  const POLICY = "c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c";
+  const grouped = () =>
+    distConfig({
+      origins: [customOrigin("app", "origin.example.org", { shield: "us-east-1" }), s3Origin("snapshot", "snap.s3.us-east-1.amazonaws.com", { oac: "E1" })],
+      groups: [{ id: "html-failover", members: ["app", "snapshot"], codes: [500, 503] }],
+      behaviors: [behavior({ pattern: "/p/*", origin: "html-failover", headersPolicy: POLICY })],
+      default: behavior({ origin: "app" }),
+    });
+
+  it("resolves a behavior that targets an origin group to the group's first member and keeps the failover details", () => {
+    const { dist } = norm(grouped());
+    const b = dist.behaviors[0];
+    expect(b.originId).toBe("app");
+    expect(b.failover).toEqual({ groupId: "html-failover", members: ["app", "snapshot"], statusCodes: [500, 503] });
+    expect(dist.behaviors[1].failover).toBeUndefined();
+  });
+
+  it("rejects a group that lists an origin which does not exist, and still rejects an unknown target", () => {
+    const bad = distConfig({
+      origins: [customOrigin("app", "origin.example.org")],
+      groups: [{ id: "g", members: ["app", "ghost"] }],
+      default: behavior({ origin: "g" }),
+    });
+    expect(() => norm(bad)).toThrow(/Origin group "g" lists origin "ghost"/);
+    expect(() => norm(distConfig({ origins: [customOrigin("app", "origin.example.org")], default: behavior({ origin: "nope" }) }))).toThrow(
+      /not defined in Origins/,
+    );
+  });
+
+  it("reads Origin Shield only when it is enabled", () => {
+    const { dist } = norm(grouped());
+    expect(dist.origins.find((o) => o.id === "app")?.shield).toEqual({ region: "us-east-1" });
+    expect(dist.origins.find((o) => o.id === "snapshot")?.shield).toBeUndefined();
+    const off = norm(distConfig({ origins: [customOrigin("o", "origin.example.org")], default: behavior({ origin: "o" }) }));
+    expect(off.dist.origins[0].shield).toBeUndefined();
+  });
+
+  it("ignores an Origin Shield region that is still present after the shield was switched off", () => {
+    const cfg = distConfig({ origins: [customOrigin("o", "origin.example.org", { shield: "us-east-1" })], default: behavior({ origin: "o" }) });
+    const origin = cfg.DistributionConfig.Origins.Items[0] as unknown as { OriginShield: { Enabled: boolean; OriginShieldRegion: string } };
+    expect(origin.OriginShield).toEqual({ Enabled: true, OriginShieldRegion: "us-east-1" });
+    origin.OriginShield.Enabled = false;
+    expect(norm(cfg).dist.origins[0].shield).toBeUndefined();
+  });
+
+  it("keeps only the id of a response headers policy that was not resolved, and never invents its headers", () => {
+    const b = norm(grouped()).dist.behaviors[0];
+    expect(b.responseHeaders).toEqual({ policyId: POLICY, untranslated: [] });
+  });
+
+  it("flattens a resolved response headers policy into the normalized behavior", () => {
+    const r = normalizeDistribution(grouped(), {
+      resolvedResponseHeadersPolicies: {
+        [POLICY]: { Name: "storefront-headers", SecurityHeadersConfig: { ContentTypeOptions: { Override: true } } },
+      },
+    });
+    expect(r.dist.behaviors[0].responseHeaders).toEqual({
+      policyId: POLICY,
+      name: "storefront-headers",
+      headers: [{ key: "X-Content-Type-Options", value: "nosniff" }],
+      untranslated: [],
+    });
+    // The default behavior has no policy attached.
+    expect(r.dist.behaviors[1].responseHeaders).toBeUndefined();
+  });
+});

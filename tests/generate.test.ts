@@ -201,3 +201,124 @@ describe("treatments", () => {
     expect(p.todos.join("\n")).toMatch(/No usable alias/);
   });
 });
+
+describe("response headers policies, grouped risks and failover origins", () => {
+  const P = "c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c";
+  const Q = "d4c3b2a1-9e8f-4a7b-8c6d-1e2f3a4b5c6d";
+  const SECURITY = { Name: "security", SecurityHeadersConfig: { ContentTypeOptions: { Override: true } } };
+  const OTHER = { Name: "other", CustomHeadersConfig: { Items: [{ Header: "X-Other", Value: "1", Override: true }] } };
+
+  function planWith(cfg: unknown, picks: Record<string, [Treatment, OptionId?]>, policies: Record<string, unknown> = {}) {
+    const dist = normalizeDistribution(cfg, { resolvedResponseHeadersPolicies: policies }).dist;
+    const rows = analyzeBehaviors(dist, []);
+    const verdicts = rows.map((r) => {
+      const [t, o] = picks[r.id] ?? ["decide"];
+      return verdict(r.id, t, o);
+    });
+    return buildPlan(dist, rows, verdicts);
+  }
+  const PROXY: [Treatment, OptionId] = ["proxied", "proxy-via-rewrite"];
+  const origin = customOrigin("o", "origin.example.org");
+
+  it("carries a resolved policy over as a headers entry, merged with the cache header of the same path", () => {
+    const p = planWith(
+      distConfig({
+        origins: [origin],
+        behaviors: [behavior({ pattern: "/api/*", origin: "o", cachePolicyId: MANAGED_DISABLED, headersPolicy: P })],
+        default: behavior({ origin: "o", cachePolicyId: MANAGED_OPTIMIZED }),
+      }),
+      { b0: PROXY, default: PROXY },
+      { [P]: SECURITY },
+    );
+    expect(p.vercelJson.headers).toEqual([
+      {
+        source: "/api/:path*",
+        headers: [
+          { key: "x-vercel-enable-rewrite-caching", value: "0" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+        ],
+      },
+    ]);
+    expect(VercelJsonSubset.safeParse(p.vercelJson).success).toBe(true);
+  });
+
+  it("an unresolved policy becomes a to-do for that row, and no header is invented", () => {
+    const p = planWith(
+      distConfig({ origins: [origin], default: behavior({ origin: "o", cachePolicyId: MANAGED_OPTIMIZED, headersPolicy: P }) }),
+      { default: PROXY },
+    );
+    expect(p.vercelJson.headers).toBeUndefined();
+    expect(p.todos.join("\n")).toMatch(/\[\*\] A response headers policy \(c3b2a190.*contents were not read/);
+  });
+
+  it("what a policy cannot express is listed as a to-do on the row", () => {
+    const p = planWith(
+      distConfig({ origins: [origin], default: behavior({ origin: "o", cachePolicyId: MANAGED_OPTIMIZED, headersPolicy: P }) }),
+      { default: PROXY },
+      { [P]: { ...SECURITY, CorsConfig: { AccessControlAllowOrigins: { Items: ["https://a.example"] } } } },
+    );
+    expect(p.todos.join("\n")).toMatch(/\[\*\] Response headers policy: the CORS settings were not translated/);
+  });
+
+  it("an entry the catch-all entry already covers is left out; a narrower entry with other headers stays", () => {
+    const p = planWith(
+      distConfig({
+        origins: [origin],
+        behaviors: [
+          behavior({ pattern: "/product/*", origin: "o", cachePolicyId: MANAGED_OPTIMIZED, headersPolicy: P }),
+          behavior({ pattern: "/special/*", origin: "o", cachePolicyId: MANAGED_OPTIMIZED, headersPolicy: Q }),
+        ],
+        default: behavior({ origin: "o", cachePolicyId: MANAGED_OPTIMIZED, headersPolicy: P }),
+      }),
+      { b0: PROXY, b1: PROXY, default: PROXY },
+      { [P]: SECURITY, [Q]: OTHER },
+    );
+    const sources = (p.vercelJson.headers as { source: string }[]).map((h) => h.source);
+    expect(sources).toEqual(["/special/:path*", "/:path*"]);
+    expect(p.notes.join("\n")).toMatch(/entry for the catch-all source matches every path, including paths that other CloudFront behaviors served/);
+  });
+
+  it("the same risk on several paths is one line that names every path, with no shortened twin", () => {
+    const p = planWith(
+      distConfig({
+        origins: [origin],
+        behaviors: [behavior({ pattern: "/a/*", origin: "o", cachePolicyId: MANAGED_OPTIMIZED })],
+        default: behavior({ origin: "o", cachePolicyId: MANAGED_OPTIMIZED }),
+      }),
+      { b0: PROXY, default: PROXY },
+    );
+    const lines = p.risks.filter((r) => /must accept traffic from the public internet/.test(r));
+    expect(lines).toHaveLength(1);
+    expect(lines[0].startsWith("[/a/*, *] ")).toBe(true);
+    expect(lines[0].endsWith("allowlist.")).toBe(true); // the full sentence, not the shortened copy a verdict carries
+  });
+
+  it("a path that moves into the app gets a to-do to set the policy's headers there", () => {
+    const p = planWith(
+      distConfig({ origins: [origin], default: behavior({ origin: "o", cfFunction: "gate", headersPolicy: P }) }),
+      { default: ["moves", "recreate-in-app"] },
+      { [P]: SECURITY },
+    );
+    expect(p.todos.join("\n")).toMatch(/\[\*\] CloudFront adds response headers here through a policy \(X-Content-Type-Options\)/);
+  });
+
+  describe("an origin group's second member", () => {
+    const cfg = () =>
+      distConfig({
+        origins: [origin, s3Origin("snap", "snap.s3.us-east-1.amazonaws.com", { oac: "E1" })],
+        groups: [{ id: "g", members: ["o", "snap"] }],
+        default: behavior({ origin: "g" }),
+      });
+
+    it("is still in use while the path stays on CloudFront or waits for a decision", () => {
+      expect(planWith(cfg(), { default: ["decide"] }).retiredOrigins).toEqual([]);
+      expect(planWith(cfg(), { default: ["stays", "keep-in-aws"] }).retiredOrigins).toEqual([]);
+    });
+
+    it("is retired when the path is proxied, because a rewrite has one destination", () => {
+      const p = planWith(cfg(), { default: PROXY });
+      expect(p.retiredOrigins).toEqual(["snap"]);
+      expect(p.risks.join("\n")).toMatch(/failover from "o" to "snap" is not carried over/);
+    });
+  });
+});
