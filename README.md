@@ -153,4 +153,4 @@ Not checked: the real model path (the build environment had no model credentials
 
 ## How this was built
 
-TODO(author): replace this paragraph with your own account. Draft to edit: Claude (Anthropic) was used as a coding assistant to draft most of the code, tests and documents in a sandbox that could not deploy to Vercel or reach AI Gateway. The commits are authored as Claude, and the history was assembled in logical chunks late in the work, not committed as it went. Add what you reviewed, changed, deployed and ran yourself.
+Claude (Anthropic) was used as a coding assistant to draft most of the code, tests and documents in a sandbox that could not deploy to Vercel or reach AI Gateway. The commits are authored as Claude, and the history was assembled in logical chunks late in the work, not committed as it went. After this initial code, I plan to make changes.
