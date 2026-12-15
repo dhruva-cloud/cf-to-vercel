@@ -477,11 +477,7 @@ export default async function OverviewPage() {
           <h2 id="h-validation">8. Dev tooling and how the AI was validated</h2>
           <h3>How it was built</h3>
           <p>
-            <span className="fill" data-todo="author">
-              Draft for the author to edit so it states exactly what you did: Claude (Anthropic) was used as a coding
-              assistant to draft most of the code, tests and documents in a sandbox that could not deploy or reach AI
-              Gateway. The commits are authored as Claude. Add what you reviewed, changed, deployed and ran yourself.
-            </span>
+            Claude (Anthropic) was used as a coding assistant to draft most of the code, tests and documents in a sandbox that could not deploy to Vercel or reach AI Gateway. The commits are authored as Claude, and the history was assembled in logical chunks late in the work, not committed as it went. After this initial code, I plan to make changes.
           </p>
           <p>
             Tooling: Next.js 16, the AI SDK, TypeScript, ESLint and Vitest. <code>npm test</code> runs the unit tests
