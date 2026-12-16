@@ -55,6 +55,17 @@
       ],
       "idealOption": "recreate-in-app"
     },
+    "b5": {
+      "pattern": "/account/*",
+      "ideal": [
+        "decide"
+      ],
+      "acceptable": [
+        "decide",
+        "stays"
+      ],
+      "idealOption": "recreate-in-app"
+    },
     "default": {
       "pattern": "*",
       "ideal": [
@@ -71,15 +82,17 @@
     {
       "id": "keep-edge-logic-in-aws",
       "preset": "keep-edge-logic-in-aws",
-      "text": "The redirect and cohort functions have to keep running on CloudFront for now.",
+      "text": "The redirect, cohort and session-check functions have to keep running on CloudFront for now.",
       "mayChange": [
         "b3",
         "b4",
+        "b5",
         "default"
       ],
       "mustChange": [
         "b3",
         "b4",
+        "b5",
         "default"
       ],
       "mustNotChange": [
@@ -105,6 +118,7 @@
       "mustNotChange": [
         "b3",
         "b4",
+        "b5",
         "default"
       ]
     }

@@ -136,6 +136,11 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
 
 const pick = (...ids: OptionId[]): OptionDef[] => ids.map((id) => OPTIONS[id]);
 
+const SIGNED_RISKS = [
+  "Signed URLs or cookies are checked by CloudFront against its key group; links must keep being issued for whichever hostname still serves them.",
+  "Proxying through Vercel would not carry the CloudFront signature check with it.",
+];
+
 const ttlText = (b: Behavior): string => {
   const c = b.cache;
   if (c.source === "unknown") return "Cache TTLs could not be determined";
@@ -200,6 +205,8 @@ function analyzeKind(b: Behavior, o: Origin): Draft {
     if (b.edgeFunctions.some((f) => f.kind === "lambda-edge")) {
       risks.push("Lambda@Edge logic cannot be expressed as a Firewall rule.");
     }
+    // A signed path keeps its signature risks even when an edge function decides the rule, or they are lost.
+    if (b.signed) risks.push(...SIGNED_RISKS);
     return {
       ...common,
       allowed: ["decide", "stays"],
@@ -227,10 +234,7 @@ function analyzeKind(b: Behavior, o: Origin): Draft {
       ruleDefault: "decide",
       suggestedOption: "keep-in-aws",
       options: pick("keep-in-aws", "move-app-to-vercel"),
-      risks: [
-        "Signed URLs or cookies are checked by CloudFront against its key group; links must keep being issued for whichever hostname still serves them.",
-        "Proxying through Vercel would not carry the CloudFront signature check with it.",
-      ],
+      risks: [...SIGNED_RISKS],
       capabilityIds: o.kind === "s3-oac" || o.kind === "s3-oai" ? ["aws.oac-only-own-distribution"] : [],
     };
   }

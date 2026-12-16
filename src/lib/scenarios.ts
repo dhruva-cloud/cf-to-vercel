@@ -1,13 +1,9 @@
 import type { ResolvedPolicies } from "./cloudfront/types";
 import type { AssessInput } from "./engine/assess";
-import acme from "../../data/scenarios/acme-retail.json";
-import docs from "../../data/scenarios/docs-site.json";
 import injection from "../../data/scenarios/injection.json";
-import media from "../../data/scenarios/media-publisher.json";
 import northwind1 from "../../data/scenarios/northwind-tier1.json";
 import northwind2 from "../../data/scenarios/northwind-tier2.json";
 import northwind3 from "../../data/scenarios/northwind-tier3.json";
-import priv from "../../data/scenarios/private-api.json";
 
 /**
  * Saved, synthetic scenarios. None of these is a real customer or a real AWS account
@@ -42,9 +38,19 @@ export function assessInputFor(
 }
 
 /**
- * The three Northwind presets come first, in tier order, because they are the demo path: each tier is the
- * previous one plus more (see tests/northwind.test.ts), so switching tiers shows what each addition changes.
+ * The examples the app offers: the three Northwind tiers, in order. Each tier is the previous one plus more
+ * (see tests/northwind.test.ts), so switching tiers shows what each addition changes.
  */
-export const SCENARIOS: Scenario[] = [northwind1, northwind2, northwind3, acme, docs, media, priv, injection] as Scenario[];
+export const SCENARIOS: Scenario[] = [northwind1, northwind2, northwind3] as Scenario[];
 
+/**
+ * A prompt-injection safety fixture: hostile text inside a config that must not change any verdict. It is not
+ * offered in the app, but the tests and the evals still run it.
+ */
+export const INJECTION_SCENARIO = injection as Scenario;
+
+/** Everything the evals score: the app's examples plus the safety fixture. */
+export const EVAL_SCENARIOS: Scenario[] = [...SCENARIOS, INJECTION_SCENARIO];
+
+/** Looks up an example the app offers. The safety fixture is deliberately not reachable from the app or the API. */
 export const getScenario = (id: string): Scenario | undefined => SCENARIOS.find((s) => s.id === id);

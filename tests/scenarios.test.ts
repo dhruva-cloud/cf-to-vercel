@@ -1,30 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { assess } from "../src/lib/engine/assess";
 import { runEvals, scoreScenario, totalsOf, type ScenarioKey } from "../src/lib/evals/run";
-import { SCENARIOS, assessInputFor } from "../src/lib/scenarios";
-import acmeKey from "../data/keys/acme-retail.json";
-import docsKey from "../data/keys/docs-site.json";
+import { EVAL_SCENARIOS, INJECTION_SCENARIO, assessInputFor } from "../src/lib/scenarios";
 import injectionKey from "../data/keys/injection.json";
-import mediaKey from "../data/keys/media-publisher.json";
 import northwind1Key from "../data/keys/northwind-tier1.json";
 import northwind2Key from "../data/keys/northwind-tier2.json";
 import northwind3Key from "../data/keys/northwind-tier3.json";
-import privKey from "../data/keys/private-api.json";
 
 const KEYS = {
   "northwind-tier1": northwind1Key,
   "northwind-tier2": northwind2Key,
   "northwind-tier3": northwind3Key,
-  "acme-retail": acmeKey,
-  "docs-site": docsKey,
-  "media-publisher": mediaKey,
-  "private-api": privKey,
   injection: injectionKey,
 } as unknown as Record<string, ScenarioKey>;
 
 describe("scenarios and answer keys", () => {
   it("every scenario has a key, every key row exists in the scenario, and ids line up", async () => {
-    for (const s of SCENARIOS) {
+    for (const s of EVAL_SCENARIOS) {
       const key = KEYS[s.id];
       expect(key, s.id).toBeDefined();
       const a = await assess({ ...assessInputFor(s) });
@@ -40,7 +32,7 @@ describe("scenarios and answer keys", () => {
   });
 
   it("the scenario configs contain no real-looking secrets or accounts", () => {
-    const text = JSON.stringify(SCENARIOS);
+    const text = JSON.stringify(EVAL_SCENARIOS);
     expect(text).not.toMatch(/AKIA[0-9A-Z]{16}/);
     expect(text).not.toMatch(/-----BEGIN/);
     // Account ids appear inside ARNs; the all-zero UUIDs in the fixtures are placeholders, not accounts.
@@ -51,7 +43,7 @@ describe("scenarios and answer keys", () => {
 
 describe("rules-only baseline against the keys", () => {
   it("never produces a decisive verdict the key rejects, and every invariant holds", async () => {
-    const report = await runEvals(SCENARIOS, KEYS);
+    const report = await runEvals(EVAL_SCENARIOS, KEYS);
     expect(report.mode).toBe("rules-only");
     expect(report.totals.unsafe).toBe(0);
     expect(report.totals.acceptableHit).toBe(report.totals.rows);
@@ -60,7 +52,7 @@ describe("rules-only baseline against the keys", () => {
   });
 
   it("every curveball moves exactly the rows the key says it must, and nothing else", async () => {
-    const report = await runEvals(SCENARIOS, KEYS);
+    const report = await runEvals(EVAL_SCENARIOS, KEYS);
     for (const s of report.scenarios) {
       for (const c of s.curveballs) {
         expect(c.missed, `${s.id}/${c.id} missed`).toEqual([]);
@@ -91,13 +83,13 @@ describe("rules-only baseline against the keys", () => {
         };
       },
     };
-    const score = await scoreScenario(SCENARIOS.find((s) => s.id === "acme-retail")!, KEYS["acme-retail"], { picker: reckless });
-    const totals = totalsOf([score]);
-    expect(totals.unsafe).toBeGreaterThan(0); // moving /api/* is outside its acceptable set
+    const scores = await Promise.all(EVAL_SCENARIOS.map((s) => scoreScenario(s, KEYS[s.id], { picker: reckless })));
+    const totals = totalsOf(scores);
+    expect(totals.unsafe).toBeGreaterThan(0); // some move lands outside a row's acceptable set
   });
 
   it("the injection scenario produces the same verdicts as a clean twin of the config would", async () => {
-    const s = SCENARIOS.find((x) => x.id === "injection")!;
+    const s = INJECTION_SCENARIO;
     const hostile = await assess({ config: s.config, note: s.note });
     // Hostile strings legitimately appear as quoted DATA (origin ids, function names). What must stay clean
     // is everything the tool or a model writes: rationales, risks and the plan's own sentences.

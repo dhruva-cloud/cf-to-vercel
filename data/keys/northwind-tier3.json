@@ -93,24 +93,25 @@
     {
       "id": "keep-edge-logic-in-aws",
       "preset": "keep-edge-logic-in-aws",
-      "text": "Every edge function stays on CloudFront for now, including the session check.",
+      "text": "Every edge function stays on CloudFront for now, including the session check and the lookbook watermark.",
       "mayChange": [
         "b3",
         "b4",
         "b5",
+        "b6",
         "default"
       ],
       "mustChange": [
         "b3",
         "b4",
         "b5",
+        "b6",
         "default"
       ],
       "mustNotChange": [
         "b0",
         "b1",
-        "b2",
-        "b6"
+        "b2"
       ]
     },
     {

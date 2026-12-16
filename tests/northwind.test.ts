@@ -81,7 +81,7 @@ describe("the Northwind presets", () => {
     expect(a.plan.notes.join("\n")).toMatch(/catch-all source matches every path, including paths that other CloudFront behaviors served/);
   });
 
-  it("tier 2 adds two CloudFront Functions on the page paths and nothing else", async () => {
+  it("tier 2 adds two CloudFront Functions on the page paths and a Lambda@Edge session check on /account/*", async () => {
     const [t1, t2] = await Promise.all([run("northwind-tier1"), run("northwind-tier2")]);
     expect(t2.dist.origins).toEqual(t1.dist.origins);
     expect(t2.dist.geo).toEqual(t1.dist.geo);
@@ -95,15 +95,27 @@ describe("the Northwind presets", () => {
       expect(by.get(p)?.cache.policyName, p).toBe("nw-html-cohort-keyed");
     }
     for (const p of ["/_next/static/*", "/img/*", "/api/*"]) expect(by.get(p)?.edgeFunctions, p).toEqual([]);
+    expect(by.get("/account/*")?.edgeFunctions.map((f) => [f.kind, f.eventType, f.name])).toEqual([
+      ["lambda-edge", "viewer-request", "nw-session-check"],
+    ]);
+    expect(by.get("/account/*")).toMatchObject({ originId: "nw-app", signed: false });
 
-    // The tool cannot see function code, so the three page rows wait for a person; the rest still proxy.
-    expect(t2.plan.counts).toEqual({ moves: 0, proxied: 3, stays: 0, decide: 3 });
-    expect(t2.rows.filter((r) => r.ruleDefault === "decide").map((r) => r.pattern)).toEqual(HTML);
+    // The tool cannot see function code, so the page rows and /account/* wait for a person; the rest still proxy.
+    expect(t2.plan.counts).toEqual({ moves: 0, proxied: 3, stays: 0, decide: 4 });
+    expect(t2.rows.filter((r) => r.ruleDefault === "decide").map((r) => r.pattern)).toEqual([
+      "/product/*",
+      "/category/*",
+      "/account/*",
+      "*",
+    ]);
+    // A session check can be rebuilt in the app (middleware), and it is not a viewer-request CloudFront Function,
+    // so it is not offered as a Firewall rule.
+    expect(t2.rows.find((r) => r.pattern === "/account/*")?.options.map((o) => o.id)).toEqual(["keep-in-aws", "recreate-in-app"]);
     expect(t2.rows.find((r) => r.id === "b3")?.options.map((o) => o.id)).toEqual(["keep-in-aws", "recreate-in-app"]); // a response function is not a firewall rule
     expect(t2.invariants.filter((i) => !i.ok)).toEqual([]);
   });
 
-  it("tier 3 adds what has no Vercel equivalent: failover, Origin Shield, Lambda@Edge, signed URLs and a WAF ACL", async () => {
+  it("tier 3 adds what has no one-to-one Vercel equivalent: failover, Origin Shield, signed URLs with a Lambda@Edge watermark, and a WAF ACL", async () => {
     const a = await run("northwind-tier3");
     const by = rowsByPattern(a);
     const origins = new Map(a.dist.origins.map((o) => [o.id, o]));
@@ -119,6 +131,9 @@ describe("the Northwind presets", () => {
     expect(origins.get("nw-app")?.shield).toEqual({ region: "us-east-1" });
     expect(by.get("/account/*")?.edgeFunctions.map((f) => [f.kind, f.name])).toEqual([["lambda-edge", "nw-session-check"]]);
     expect(by.get("/lookbook/*")).toMatchObject({ signed: true, originId: "nw-lookbook" });
+    expect(by.get("/lookbook/*")?.edgeFunctions.map((f) => [f.kind, f.eventType, f.name])).toEqual([
+      ["lambda-edge", "origin-response", "nw-lookbook-watermark"],
+    ]);
     expect(origins.get("nw-lookbook")?.kind).toBe("s3-oac");
     expect(a.dist.wafAclArn).toMatch(/webacl\/northwind-edge-acl/);
 

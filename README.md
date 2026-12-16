@@ -27,8 +27,8 @@ It does not:
 ## Try it in five minutes
 
 1. Open **Assess**. The first view is *Northwind tier 1*, a bundled example (a storefront behind CloudFront), computed from the rules alone with no model. All six paths are proxied, and the `vercel.json` and firewall tabs are ready to copy.
-2. Pick *Northwind tier 2* in the example list. The same storefront now runs CloudFront Functions on its page paths, so those three paths become decisions: a configuration holds a function's name, not its code.
-3. Pick *Northwind tier 3*. Origin Shield, failover to an S3 snapshot, a Lambda@Edge session check, signed downloads and a WAF ACL are added, and five of the eight paths need a person.
+2. Pick *Northwind tier 2* in the example list. The same storefront now runs CloudFront Functions on its page paths and a Lambda@Edge session check on `/account/*`, so those four paths become decisions: a configuration holds a function's name, not its code.
+3. Pick *Northwind tier 3*. Origin Shield, failover to an S3 snapshot, signed downloads with a Lambda@Edge watermark and a WAF ACL are added, and five of the eight paths need a person.
 4. On any tier, tick *Origins must not be reachable from the public internet*. The paths that were going to be proxied to a public endpoint become decisions. Only those rows change, and they are marked.
 5. Open a row's *Facts, sources and options*, pick an option, and watch the `vercel.json` tab and the lists update.
 6. Open **Customer overview** for the eight-section write-up, and **Evals** for how the rules score against hand-written answer keys.
@@ -42,8 +42,8 @@ Three bundled examples describe one fictional storefront, Northwind Outfitters, 
 | Tier | What is in the configuration | What the tool does with it |
 | --- | --- | --- |
 | 1. Routes, geo, caching, headers | Six path behaviors on one HTTPS origin, a country block, cache policies, a security-headers policy. No functions. | All six paths are proxied. The headers become one `headers` entry and the country block becomes a firewall rule. |
-| 2. Tier 1 plus CloudFront Functions | A viewer-request and a viewer-response function on the page paths, and a cache key that includes a cohort header. | The three page paths need a decision, because the function code is not in the configuration. The static, image and API paths stay proxied. |
-| 3. Tier 2 plus no Vercel equivalent | Origin Shield, failover to an S3 snapshot, a Lambda@Edge session check, signed downloads from a private bucket, a WAF ACL. | Five paths need a decision. The tool says what a rewrite cannot carry over: failover, Origin Shield, the signature check. |
+| 2. Tier 1 plus edge code with a Vercel counterpart | A viewer-request and a viewer-response CloudFront Function on the page paths, a cache key that includes a cohort header, and a Lambda@Edge session check on `/account/*`. | The three page paths and `/account/*` need a decision, because the function code is not in the configuration. Each can be rebuilt as Next.js middleware. The static, image and API paths stay proxied. |
+| 3. Tier 2 plus no one-to-one equivalent | Origin Shield, failover to an S3 snapshot, signed downloads from a private bucket with a Lambda@Edge watermark on the response, a WAF ACL. | Five paths need a decision. The tool says what a rewrite cannot carry over: failover, Origin Shield, the signature check, the watermark. |
 
 The paths, security headers, cohort cache key and the kinds of edge logic follow the author's own Northwind storefront lab (a Next.js app on a Linode VM). The configurations themselves are invented: account id `111122223333`, `.example` hostnames, a placeholder certificate and key group. Nothing is read from an AWS account and no tier needs credentials.
 
@@ -98,7 +98,7 @@ Not used, and why:
 ## Safety
 
 - **Read-only AWS.** The role has two actions, `GetDistribution` on named distributions and `GetCachePolicy`. Distribution ids come from an allowlist of at most five and are validated before they reach the SDK. AWS error text is never sent to the browser, because it can contain account ids and ARNs. See `AWS_SETUP.md`.
-- **The configuration is treated as hostile text.** Control characters are stripped, strings are capped, and everything is wrapped as untrusted data in the prompt. A bundled example contains prompt-injection text to test that.
+- **The configuration is treated as hostile text.** Control characters are stripped, strings are capped, and everything is wrapped as untrusted data in the prompt. A test fixture contains prompt-injection text to check that; it runs in the tests and the evals but is not offered in the app.
 - **The model is boxed in** by the allowed set, the quote rule, capability-id checks and length limits. A refusal or an invalid answer becomes the rules default for that row, not an error.
 - **The output is checked.** The generated `vercel.json` must match a strict schema of the three constructs the tool emits. No secret-shaped string may appear in the output.
 - **A public demo costs money.** `DEPLOY.md` covers the rate limit, an AI Gateway budget (a soft cap) and the `DEMO_MODEL_ENABLED=false` switch.
@@ -140,7 +140,7 @@ src/lib/api/         request handling, testable without a server
 src/lib/vercel/      the sourced capability matrix: the only platform claims the tool may cite
 src/lib/evals/       scoring
 src/lib/submission/  the pre-submission scanner
-data/scenarios/      eight synthetic distributions (three are the Northwind tiers) with context notes
+data/scenarios/      the three Northwind tiers and the prompt-injection fixture, with context notes
 data/keys/           hand-written answer keys for the evals
 data/evals/          committed eval reports
 aws/                 example sandbox distribution, read policy, trust policy

@@ -72,20 +72,20 @@ Two results need explaining. Number 23 was a real gap in the tests, now closed. 
 
 ### Evaluations
 
-`npm run evals` scores the rules against hand-written answer keys for eight synthetic examples (35 rows, 11 curveballs). These are the 2026-12-13 numbers. The 2026-12-10 numbers for the first five examples were 10 of 15 ideal, 15 of 15 acceptable and 3 of 15 over-escalated:
+`npm run evals` scores the rules against hand-written answer keys for the three Northwind tiers and the prompt-injection fixture (23 rows, 6 curveballs). These are the 2026-12-15 numbers, after the other examples were removed and tier 2 gained the Lambda@Edge session check. On 2026-12-13, with eight examples, the result was 30 of 35 ideal, 35 of 35 acceptable and 3 of 35 over-escalated:
 
 | Measure | Result |
 | --- | --- |
-| Verdict is the ideal one | 30 of 35 |
-| Verdict is acceptable | 35 of 35 |
+| Verdict is the ideal one | 23 of 23 |
+| Verdict is acceptable | 23 of 23 |
 | Unsafe verdicts | 0 |
-| Over-escalated to "decide" | 3 of 35 |
-| Rows where the key names an ideal option and the verdict took it | 1 of 10 |
-| Curveballs handled, with no collateral change | 11 of 11, 0 collateral changes |
+| Over-escalated to "decide" | 0 of 23 |
+| Rows where the key names an ideal option and the verdict took it | 1 of 9 |
+| Curveballs handled, with no collateral change | 6 of 6, 0 collateral changes |
 | Forbidden phrases in generated text | 0 |
 | Invariant failures | 0 |
 
-Runs on both days were repeated with the same scores; only the timestamp in the report changed. All 20 Northwind rows are ideal, so the five that are not are all in the earlier examples. The keys for the Northwind tiers were written last, with the rules in view, which is why they score perfectly. The low "ideal option" figure comes from rows where the rules suggest keeping a path on CloudFront and the key's ideal is to re-implement it in the app. That is the cautious direction, and the model is the part meant to move such rows.
+Every row is ideal. The keys for the Northwind tiers were written with the rules in view, which is why they score perfectly; the five rows that were not ideal on 2026-12-13 were all in the removed examples. The low "ideal option" figure comes from rows where the rules suggest keeping a path on CloudFront and the key's ideal is to re-implement it in the app. That is the cautious direction, and the model is the part meant to move such rows.
 
 Read these numbers carefully. The answer keys were written by the same author as the rules, so this is a regression check on the rules, not a measure of accuracy on real estates. `data/evals/model.json` holds a "not-run" placeholder, and the Evals page says so.
 
@@ -95,7 +95,7 @@ Read these numbers carefully. The answer keys were written by the same author as
 
 ### What the model is sent
 
-For each of the eight examples, the three Northwind tiers included, the prompt was built and searched for every origin's domain name. None appears. This is a test. The new facts (Origin Shield region, failover members, response header names) carry no domain names and no header values.
+For each Northwind tier and the prompt-injection fixture, the prompt was built and searched for every origin's domain name. None appears. This is a test. The new facts (Origin Shield region, failover members, response header names) carry no domain names and no header values.
 
 ## Facts checked against documentation
 

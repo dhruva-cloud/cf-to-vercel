@@ -1,8 +1,8 @@
 {
   "id": "northwind-tier3",
   "title": "Northwind tier 3: tier 2 plus no Vercel equivalent",
-  "summary": "Tier 2 plus automatic failover to an S3 snapshot, Origin Shield, a Lambda@Edge session check on /account, signed lookbook downloads from a private bucket, and a WAF web ACL. Most rows now need a decision, and each one says why.",
-  "note": "Same storefront as tier 2, at full size. If the app origin answers with a server error, page requests fail over to a static snapshot in S3. The app origin sits behind Origin Shield because the cohort cache keys multiply cache misses. Everything under /account is guarded by a Lambda@Edge session check. Trade lookbooks are private PDFs in S3, shared with signed URLs. A WAF web ACL is attached to the distribution.",
+  "summary": "Tier 2 plus what has no one-to-one Vercel equivalent: automatic failover to an S3 snapshot, Origin Shield, signed lookbook downloads from a private bucket with a Lambda@Edge watermark on the response, and a WAF web ACL. Most rows now need a decision, and each one says why.",
+  "note": "Same storefront as tier 2, at full size. If the app origin answers with a server error, page requests fail over to a static snapshot in S3. The app origin sits behind Origin Shield because the cohort cache keys multiply cache misses. Trade lookbooks are private PDFs in S3, shared with signed URLs, and a Lambda@Edge function on the origin response stamps the buyer's account number into each PDF. A WAF web ACL is attached to the distribution.",
   "config": {
     "ETag": "E2EXAMPLEETAG",
     "DistributionConfig": {
@@ -471,7 +471,14 @@
             "SmoothStreaming": false,
             "Compress": true,
             "LambdaFunctionAssociations": {
-              "Quantity": 0
+              "Quantity": 1,
+              "Items": [
+                {
+                  "LambdaFunctionARN": "arn:aws:lambda:us-east-1:111122223333:function:nw-lookbook-watermark:3",
+                  "EventType": "origin-response",
+                  "IncludeBody": false
+                }
+              ]
             },
             "FunctionAssociations": {
               "Quantity": 0

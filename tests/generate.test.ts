@@ -4,7 +4,6 @@ import { buildPlan } from "../src/lib/engine/generate";
 import { VercelJsonSubset } from "../src/lib/engine/invariants";
 import { analyzeBehaviors } from "../src/lib/engine/rules";
 import type { OptionId, Treatment, Verdict } from "../src/lib/engine/types";
-import { getScenario } from "../src/lib/scenarios";
 import { assess } from "../src/lib/engine/assess";
 import {
   MANAGED_DISABLED,
@@ -38,14 +37,16 @@ function plan(cfg: unknown, picks: Record<string, [Treatment, OptionId?]>, domai
   return buildPlan(dist, rows, verdicts);
 }
 
-describe("acme-retail, rules only", () => {
-  const acme = getScenario("acme-retail")!;
+describe("a small estate, rules only", () => {
+  const estate = smallEstate(); // b0 /static/* (s3-oac), b1 /api/* (api-gateway, /prod), default (alb, custom policy, header)
+  const NOTE = "Synthetic test estate.";
+
   it("emits the API rewrite, keeps OriginPath, and stops upstream caching for a CachingDisabled path", async () => {
-    const a = await assess({ config: acme.config, note: acme.note });
+    const a = await assess({ config: estate, note: NOTE });
     const json = a.plan.vercelJson as { rewrites: { source: string; destination: string }[]; headers: { source: string; headers: { key: string; value: string }[] }[] };
     expect(json.rewrites).toContainEqual({
       source: "/api/:path*",
-      destination: "https://a1b2c3d4e5.execute-api.us-east-1.amazonaws.com/prod/api/:path*",
+      destination: "https://abc123.execute-api.us-east-1.amazonaws.com/prod/api/:path*",
     });
     expect(json.headers).toContainEqual({
       source: "/api/:path*",
@@ -54,24 +55,29 @@ describe("acme-retail, rules only", () => {
   });
 
   it("flags the unresolved custom cache policy instead of inventing TTLs", async () => {
-    const a = await assess({ config: acme.config, note: acme.note });
+    const a = await assess({ config: estate, note: NOTE });
     const flagged = a.plan.ttl.filter((t) => t.flagged);
     expect(flagged.map((t) => t.rowId)).toEqual(["default"]);
     expect(flagged[0].note).toMatch(/could not be determined/);
   });
 
   it("emits a header snippet as `routes` reference with an env var name and without the value", async () => {
-    const a = await assess({ config: acme.config, note: acme.note });
+    const a = await assess({ config: estate, note: NOTE });
     const s = a.plan.snippets.find((x) => x.title.includes("X-Origin-Verify"));
     expect(s).toBeDefined();
     expect(s!.body).toContain('"routes"');
     expect(s!.body).toContain("CF_ORIGIN_X_ORIGIN_VERIFY");
     expect(s!.note).toMatch(/not merged into vercel\.json/);
-    expect(JSON.stringify(a)).not.toContain("demo-value-not-a-real-secret");
+    expect(JSON.stringify(a)).not.toContain("x-secret-value-do-not-leak");
   });
 
   it("carries over the controls that live on the distribution", async () => {
-    const a = await assess({ config: acme.config, note: acme.note });
+    const withControls = structuredClone(estate) as { DistributionConfig: Record<string, unknown> };
+    const dc = withControls.DistributionConfig;
+    dc.WebACLId = "arn:aws:wafv2:us-east-1:111122223333:global/webacl/test-acl/00000000-0000-0000-0000-000000000000";
+    dc.Restrictions = { GeoRestriction: { RestrictionType: "whitelist", Quantity: 2, Items: ["US", "CA"] } };
+    dc.CustomErrorResponses = { Quantity: 1, Items: [{ ErrorCode: 404, ResponsePagePath: "/404.html", ResponseCode: "404", ErrorCachingMinTTL: 10 }] };
+    const a = await assess({ config: withControls, note: NOTE });
     expect(a.plan.controls.map((c) => c.id).sort()).toEqual(["aliases", "errors", "geo", "waf"]);
     expect(a.plan.firewall.map((f) => f.id)).toEqual(expect.arrayContaining(["port-waf", "geo-restriction"]));
     expect(a.plan.todos.join("\n")).toMatch(/Custom error response 404/);

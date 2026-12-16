@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 /**
- * The two architecture diagrams on the customer overview. Hand-drawn SVG rather than a chart library:
+ * The two architecture diagrams on the customer overview, drawn for Northwind tier 3, the fullest tier. Hand-drawn SVG rather than a chart library:
  * there are only a dozen shapes and the same three treatments (filled, half-filled, ring) the tool uses.
  * Colours come from the page's CSS variables through the .dg classes, so they cannot drift from the app.
  */
@@ -74,47 +74,61 @@ function Frame({ title, children, viewBox, label }: { title: string; children: R
 }
 
 export function CurrentDiagram() {
+  // Northwind tier 3, the fullest tier. Rows are in CloudFront's evaluation order.
   const rows = [
-    { y: 76, p: "/static/*", s: "static assets" },
-    { y: 126, p: "/api/*", s: "orders and inventory API" },
-    { y: 176, p: "/downloads/*", s: "signed URLs for invoices" },
-    { y: 226, p: "/admin/*", s: "edge function, office IPs only" },
-    { y: 276, p: "* (default)", s: "storefront" },
-  ];
+    { p: "/_next/static/*", s: "build assets" },
+    { p: "/img/*", s: "product images" },
+    { p: "/api/*", s: "cart and search API" },
+    { p: "/product/*", s: "pages, two CloudFront Functions" },
+    { p: "/category/*", s: "pages, two CloudFront Functions" },
+    { p: "/account/*", s: "Lambda@Edge session check" },
+    { p: "/lookbook/*", s: "signed URLs, Lambda@Edge watermark" },
+    { p: "* (default)", s: "home page, two CloudFront Functions" },
+  ].map((r, i) => ({ ...r, y: 76 + 50 * i }));
+  const toApp = [0, 1, 2, 3, 4, 5, 7];
   return (
     <Frame
-      viewBox="0 0 960 360"
-      title="Current architecture"
-      label="Visitors reach one CloudFront distribution with five path behaviors. Static assets and downloads go to two S3 buckets, the API goes to API Gateway, and the admin path and the storefront go to a load balancer in front of ECS."
+      viewBox="0 0 960 500"
+      title="Tier 3 today"
+      label="Visitors reach one CloudFront distribution with eight path behaviors, a WAF web ACL and a country block. Seven paths go to the Next.js app on a Linode VM behind Origin Shield; the page paths fail over to an S3 snapshot bucket on server errors. The lookbook path goes to a private S3 bucket through signed URLs and a Lambda@Edge watermark."
     >
       <Defs id="cur" />
-      <rect x={16} y={130} width={112} height={80} rx={6} className="dg-fill dg-plain" />
-      <text x={72} y={166} textAnchor="middle" className="t">
+      <rect x={16} y={210} width={112} height={80} rx={6} className="dg-fill dg-plain" />
+      <text x={72} y={246} textAnchor="middle" className="t">
         Visitors
       </text>
-      <text x={72} y={186} textAnchor="middle" className="small">
+      <text x={72} y={266} textAnchor="middle" className="small">
         browsers, apps
       </text>
-      <path d="M128,170 H234" className="dg-line" markerEnd="url(#cur-g)" />
+      <path d="M128,250 H234" className="dg-line" markerEnd="url(#cur-g)" />
 
-      <rect x={236} y={16} width={300} height={328} rx={8} className="dg-group" />
+      <rect x={236} y={16} width={300} height={468} rx={8} className="dg-group" />
       <text x={252} y={42} className="t">
         CloudFront distribution
       </text>
       <text x={252} y={60} className="small">
-        five behaviors, checked top to bottom
+        eight behaviors, WAF web ACL, country block
       </text>
       {rows.map((r) => (
         <Pill key={r.p} x={252} y={r.y} w={268} kind="plain" title={r.p} sub={r.s} mono />
       ))}
 
-      <Pill x={668} y={76} w={276} kind="plain" title="S3 assets bucket" sub="locked to CloudFront (OAC)" />
-      <Pill x={668} y={126} w={276} kind="plain" title="API Gateway" sub="orders, inventory" />
-      <Pill x={668} y={176} w={276} kind="plain" title="S3 downloads bucket" sub="private, locked to CloudFront" />
-      <Pill x={668} y={236} w={276} h={70} kind="plain" title="Load balancer and ECS" sub="storefront and admin app" />
-      {[96, 146, 196, 246, 296].map((y) => (
-        <path key={y} d={`M520,${y} H666`} className="dg-line" markerEnd="url(#cur-g)" />
+      <Pill x={668} y={76} w={276} h={170} kind="plain" title="Linode VM: Next.js app" sub="behind Origin Shield (us-east-1)" />
+      <Pill x={668} y={296} w={276} h={56} kind="plain" title="S3 snapshot bucket" sub="failover for pages on 5xx" />
+      <Pill x={668} y={376} w={276} h={56} kind="plain" title="S3 lookbook bucket" sub="private, signed URLs only" />
+      {toApp.map((i, n) => (
+        <path
+          key={i}
+          d={`M520,${rows[i].y + 20} H590 L666,${92 + n * 22}`}
+          className="dg-line"
+          markerEnd="url(#cur-g)"
+        />
       ))}
+      <path d={`M520,${rows[6].y + 20} H590 L666,404`} className="dg-line" markerEnd="url(#cur-g)" />
+      <path d="M806,246 V294" className="dg-line dg-dashed" markerEnd="url(#cur-g)" />
+      <text x={816} y={276} className="small">
+        on 5xx
+      </text>
     </Frame>
   );
 }
@@ -123,8 +137,8 @@ export function TargetDiagram() {
   return (
     <Frame
       viewBox="0 0 960 420"
-      title="Target architecture"
-      label="Visitors reach Vercel first. The storefront and static files are served by Vercel, the API path is rewritten to API Gateway, and the downloads and admin paths redirect to their own hostnames, which stay on CloudFront in front of the private bucket and the load balancer."
+      title="Tier 3 after the move"
+      label="Visitors reach Vercel first. The pages, /account/* and the build assets are served by the Next.js app on Vercel, with the edge functions rebuilt as middleware. Images and the API are rewritten to the Linode VM. The lookbook path redirects to its own hostname, which stays on CloudFront in front of the private bucket. Origin failover and Origin Shield have no counterpart."
     >
       <Defs id="tgt" />
       <rect x={16} y={150} width={112} height={80} rx={6} className="dg-fill dg-plain" />
@@ -143,30 +157,35 @@ export function TargetDiagram() {
       <text x={228} y={60} className="small">
         the new front door
       </text>
-      <Pill x={228} y={76} w={298} kind="moves" title="Storefront and static files" sub="* and /static/* move here" />
-      <Pill x={228} y={126} w={298} kind="proxy" title="Rewrite to API Gateway" sub="/api/* is proxied" />
-      <Pill x={228} y={176} w={298} kind="stay" title="Redirect to kept hostnames" sub="/downloads/* and /admin/*" />
+      <Pill x={228} y={76} w={298} kind="moves" title="Next.js app, functions as middleware" sub="pages, /account/*, /_next/static/*" />
+      <Pill x={228} y={126} w={298} kind="proxy" title="Rewrite to the Linode VM" sub="/img/* and /api/* are proxied" />
+      <Pill x={228} y={176} w={298} kind="stay" title="Redirect to the kept hostname" sub="/lookbook/*" />
 
       <rect x={640} y={16} width={304} height={388} rx={8} className="dg-group dg-dashed" />
       <text x={656} y={42} className="t">
-        AWS
+        Stays where it is
       </text>
       <text x={656} y={60} className="small">
-        your account, no data moves
+        no data moves
       </text>
-      <Pill x={656} y={126} w={272} kind="proxy" title="API Gateway" sub="orders, inventory" />
+      <Pill x={656} y={126} w={272} kind="proxy" title="Linode VM" sub="images and API, no Origin Shield" />
       <path d="M526,146 H654" className="dg-line dg-proxy-line" markerEnd="url(#tgt-p)" />
 
-      <rect x={656} y={196} width={272} height={196} rx={6} className="dg-fill dg-stay" />
+      <rect x={656} y={196} width={272} height={130} rx={6} className="dg-fill dg-stay" />
       <text x={672} y={220} className="t" data-k="stay">
         CloudFront, kept
       </text>
-      <Pill x={672} y={234} w={240} h={56} kind="plain" title="downloads.your-domain" sub="signed URLs, private bucket" mono />
-      <Pill x={672} y={304} w={240} h={72} kind="plain" title="admin.your-domain" sub="edge function, load balancer" mono />
+      <Pill x={672} y={234} w={240} h={72} kind="plain" title="lookbook.your-domain" sub="signed URLs, watermark Lambda" mono />
+      <text x={656} y={350} className="small">
+        No counterpart: failover to the S3
+      </text>
+      <text x={656} y={366} className="small">
+        snapshot, and Origin Shield
+      </text>
 
-      <path d="M72,230 V340 H654" className="dg-line dg-stay-line dg-dashed" markerEnd="url(#tgt-s)" />
+      <path d="M72,230 V340 H600 V280 H654" className="dg-line dg-stay-line dg-dashed" markerEnd="url(#tgt-s)" />
       <text x={92} y={332} className="small">
-        after the redirect, visitors go straight to the kept hostnames
+        after the redirect, visitors go straight to the kept hostname
       </text>
 
       <g transform="translate(16 380)">

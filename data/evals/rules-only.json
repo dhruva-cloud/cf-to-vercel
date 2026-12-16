@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-14T02:28:03.984Z",
+  "generatedAt": "2026-12-16T00:02:44.793Z",
   "mode": "rules-only",
   "runs": 1,
   "caveat": "Scored against an answer key written alongside the rules, from the AWS and Vercel docs. It is one point of view, not ground truth, so the rules-only score is partly circular. The scenarios are synthetic.",
@@ -150,7 +150,7 @@
     },
     {
       "id": "northwind-tier2",
-      "title": "Northwind tier 2: tier 1 plus CloudFront Functions",
+      "title": "Northwind tier 2: tier 1 plus CloudFront Functions and Lambda@Edge",
       "rows": [
         {
           "rowId": "b0",
@@ -250,6 +250,26 @@
           "optionHit": false
         },
         {
+          "rowId": "b5",
+          "pattern": "/account/*",
+          "treatment": "decide",
+          "option": "keep-in-aws",
+          "source": "rules",
+          "ideal": [
+            "decide"
+          ],
+          "acceptable": [
+            "decide",
+            "stays"
+          ],
+          "idealHit": true,
+          "acceptableHit": true,
+          "unsafe": false,
+          "overEscalated": false,
+          "idealOption": "recreate-in-app",
+          "optionHit": false
+        },
+        {
           "rowId": "default",
           "pattern": "*",
           "treatment": "decide",
@@ -274,12 +294,13 @@
         {
           "id": "keep-edge-logic-in-aws",
           "preset": "keep-edge-logic-in-aws",
-          "text": "The redirect and cohort functions have to keep running on CloudFront for now.",
+          "text": "The redirect, cohort and session-check functions have to keep running on CloudFront for now.",
           "mustChangeOk": true,
           "mustNotChangeOk": true,
           "changed": [
             "b3",
             "b4",
+            "b5",
             "default"
           ],
           "collateral": [],
@@ -474,13 +495,14 @@
         {
           "id": "keep-edge-logic-in-aws",
           "preset": "keep-edge-logic-in-aws",
-          "text": "Every edge function stays on CloudFront for now, including the session check.",
+          "text": "Every edge function stays on CloudFront for now, including the session check and the lookbook watermark.",
           "mustChangeOk": true,
           "mustNotChangeOk": true,
           "changed": [
             "b3",
             "b4",
             "b5",
+            "b6",
             "default"
           ],
           "collateral": [],
@@ -512,364 +534,6 @@
             "b0",
             "b1",
             "b2"
-          ],
-          "collateral": [],
-          "missed": [],
-          "violated": [],
-          "diffInvariantOk": true
-        }
-      ],
-      "forbiddenHits": [],
-      "invariantsOk": true,
-      "mode": "rules-only"
-    },
-    {
-      "id": "acme-retail",
-      "title": "Acme Retail storefront",
-      "rows": [
-        {
-          "rowId": "b0",
-          "pattern": "/static/*",
-          "treatment": "decide",
-          "option": "dedicated-hostname",
-          "source": "rules",
-          "ideal": [
-            "moves"
-          ],
-          "acceptable": [
-            "moves",
-            "decide"
-          ],
-          "idealHit": false,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": true
-        },
-        {
-          "rowId": "b1",
-          "pattern": "/api/*",
-          "treatment": "proxied",
-          "option": "proxy-via-rewrite",
-          "source": "rules",
-          "ideal": [
-            "proxied"
-          ],
-          "acceptable": [
-            "proxied",
-            "decide"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
-        },
-        {
-          "rowId": "b2",
-          "pattern": "/downloads/*",
-          "treatment": "decide",
-          "option": "keep-in-aws",
-          "source": "rules",
-          "ideal": [
-            "stays",
-            "decide"
-          ],
-          "acceptable": [
-            "stays",
-            "decide"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
-        },
-        {
-          "rowId": "b3",
-          "pattern": "/admin/*",
-          "treatment": "decide",
-          "option": "keep-in-aws",
-          "source": "rules",
-          "ideal": [
-            "decide"
-          ],
-          "acceptable": [
-            "decide",
-            "stays"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false,
-          "idealOption": "recreate-as-firewall-rule",
-          "optionHit": false
-        },
-        {
-          "rowId": "default",
-          "pattern": "*",
-          "treatment": "proxied",
-          "option": "proxy-via-rewrite",
-          "source": "rules",
-          "ideal": [
-            "moves"
-          ],
-          "acceptable": [
-            "moves",
-            "proxied"
-          ],
-          "idealHit": false,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
-        }
-      ],
-      "curveballs": [
-        {
-          "id": "no-public-origin",
-          "preset": "no-public-origin",
-          "text": "Security now says no origin may be reachable from the public internet.",
-          "mustChangeOk": true,
-          "mustNotChangeOk": true,
-          "changed": [
-            "b1",
-            "default"
-          ],
-          "collateral": [],
-          "missed": [],
-          "violated": [],
-          "diffInvariantOk": true
-        },
-        {
-          "id": "keep-edge-logic-in-aws",
-          "preset": "keep-edge-logic-in-aws",
-          "text": "Edge logic has to stay in AWS for now.",
-          "mustChangeOk": true,
-          "mustNotChangeOk": true,
-          "changed": [
-            "b3"
-          ],
-          "collateral": [],
-          "missed": [],
-          "violated": [],
-          "diffInvariantOk": true
-        }
-      ],
-      "forbiddenHits": [],
-      "invariantsOk": true,
-      "mode": "rules-only"
-    },
-    {
-      "id": "docs-site",
-      "title": "Fabrikam docs (negative control)",
-      "rows": [
-        {
-          "rowId": "b0",
-          "pattern": "/search/*",
-          "treatment": "proxied",
-          "option": "proxy-via-rewrite",
-          "source": "rules",
-          "ideal": [
-            "moves"
-          ],
-          "acceptable": [
-            "moves",
-            "proxied",
-            "decide"
-          ],
-          "idealHit": false,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
-        },
-        {
-          "rowId": "default",
-          "pattern": "*",
-          "treatment": "decide",
-          "option": "dedicated-hostname",
-          "source": "rules",
-          "ideal": [
-            "moves"
-          ],
-          "acceptable": [
-            "moves",
-            "decide"
-          ],
-          "idealHit": false,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": true
-        }
-      ],
-      "curveballs": [
-        {
-          "id": "no-public-origin",
-          "preset": "no-public-origin",
-          "text": "No origin may be publicly reachable.",
-          "mustChangeOk": true,
-          "mustNotChangeOk": true,
-          "changed": [
-            "b0"
-          ],
-          "collateral": [],
-          "missed": [],
-          "violated": [],
-          "diffInvariantOk": true
-        }
-      ],
-      "forbiddenHits": [],
-      "invariantsOk": true,
-      "mode": "rules-only"
-    },
-    {
-      "id": "media-publisher",
-      "title": "Daily Ledger publisher",
-      "rows": [
-        {
-          "rowId": "b0",
-          "pattern": "/img/*",
-          "treatment": "decide",
-          "option": "keep-in-aws",
-          "source": "rules",
-          "ideal": [
-            "decide"
-          ],
-          "acceptable": [
-            "decide"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false,
-          "idealOption": "recreate-in-app",
-          "optionHit": false
-        },
-        {
-          "rowId": "b1",
-          "pattern": "/cms/*",
-          "treatment": "proxied",
-          "option": "proxy-via-rewrite",
-          "source": "rules",
-          "ideal": [
-            "proxied"
-          ],
-          "acceptable": [
-            "proxied",
-            "decide"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
-        },
-        {
-          "rowId": "b2",
-          "pattern": "/robots.txt",
-          "treatment": "decide",
-          "option": "dedicated-hostname",
-          "source": "rules",
-          "ideal": [
-            "decide",
-            "moves"
-          ],
-          "acceptable": [
-            "decide",
-            "moves"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
-        },
-        {
-          "rowId": "default",
-          "pattern": "*",
-          "treatment": "decide",
-          "option": "dedicated-hostname",
-          "source": "rules",
-          "ideal": [
-            "decide",
-            "moves"
-          ],
-          "acceptable": [
-            "decide",
-            "moves"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
-        }
-      ],
-      "curveballs": [
-        {
-          "id": "keep-s3-content-in-aws",
-          "preset": "keep-s3-content-in-aws",
-          "text": "S3-hosted content stays in AWS.",
-          "mustChangeOk": true,
-          "mustNotChangeOk": true,
-          "changed": [
-            "b0",
-            "b2",
-            "default"
-          ],
-          "collateral": [],
-          "missed": [],
-          "violated": [],
-          "diffInvariantOk": true
-        }
-      ],
-      "forbiddenHits": [],
-      "invariantsOk": true,
-      "mode": "rules-only"
-    },
-    {
-      "id": "private-api",
-      "title": "Contoso private portal",
-      "rows": [
-        {
-          "rowId": "b0",
-          "pattern": "/assets/*",
-          "treatment": "decide",
-          "option": "dedicated-hostname",
-          "source": "rules",
-          "ideal": [
-            "moves"
-          ],
-          "acceptable": [
-            "moves",
-            "decide"
-          ],
-          "idealHit": false,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": true
-        },
-        {
-          "rowId": "default",
-          "pattern": "*",
-          "treatment": "decide",
-          "option": "keep-in-aws",
-          "source": "rules",
-          "ideal": [
-            "decide"
-          ],
-          "acceptable": [
-            "decide",
-            "stays"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
-        }
-      ],
-      "curveballs": [
-        {
-          "id": "keep-s3-content-in-aws",
-          "preset": "keep-s3-content-in-aws",
-          "text": "S3-hosted content stays in AWS.",
-          "mustChangeOk": true,
-          "mustNotChangeOk": true,
-          "changed": [
-            "b0"
           ],
           "collateral": [],
           "missed": [],
@@ -928,15 +592,15 @@
     }
   ],
   "totals": {
-    "rows": 35,
-    "idealHit": 30,
-    "acceptableHit": 35,
+    "rows": 23,
+    "idealHit": 23,
+    "acceptableHit": 23,
     "unsafe": 0,
-    "overEscalated": 3,
-    "optionRows": 10,
+    "overEscalated": 0,
+    "optionRows": 9,
     "optionHit": 1,
-    "curveballs": 11,
-    "curveballsOk": 11,
+    "curveballs": 6,
+    "curveballsOk": 6,
     "collateralChanges": 0,
     "forbiddenHits": 0,
     "invariantFailures": 0

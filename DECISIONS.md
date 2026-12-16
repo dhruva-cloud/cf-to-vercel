@@ -132,7 +132,7 @@ The bundled examples are invented, and the platform facts come from public docum
 
 ### The answer keys were written beside the rules, so the score is a regression check
 
-The eight examples and their answer keys were written by the same author as the rules. A rules-only score of 30 of 35 ideal and 35 of 35 acceptable shows that the rules do what their author meant. The 20 Northwind rows were keyed last, with the rules in view, and all 20 score ideal, so that jump from the earlier 10 of 15 says nothing about accuracy. It does not show accuracy on real estates. The Evals page says so, and shows "Not run" for the model, because `npm run evals -- --model` has not been run (see `VERIFICATION_LOG.md`).
+The examples and their answer keys were written by the same author as the rules. A rules-only score of 23 of 23 ideal and 23 of 23 acceptable shows that the rules do what their author meant. The Northwind rows were keyed with the rules in view, so a perfect score says nothing about accuracy. On 2026-12-15 the other synthetic examples (Acme Retail, a docs site, a media publisher and a private API) were removed so that the demo is only the three Northwind tiers; with them the score was 30 of 35 ideal, and the five rows that were not ideal were all in those examples. It does not show accuracy on real estates. The Evals page says so, and shows "Not run" for the model, because `npm run evals -- --model` has not been run (see `VERIFICATION_LOG.md`).
 
 ### What "unsafe" means in the evals
 
