@@ -104,7 +104,7 @@ export async function handleAssess(req: Request, deps: Deps): Promise<Response> 
       prior: body.prior,
       overrides: body.overrides,
       resolvedCachePolicies: live?.resolvedCachePolicies ?? saved?.resolvedCachePolicies,
-      resolvedResponseHeadersPolicies: saved?.resolvedResponseHeadersPolicies,
+      resolvedResponseHeadersPolicies: live?.resolvedResponseHeadersPolicies ?? saved?.resolvedResponseHeadersPolicies,
       distributionMeta: live ? { id: live.id, domainName: live.domainName } : undefined,
       unmappedConstraints: unmapped,
       rulesOnlyReason: modelOn ? undefined : rulesOnlyReason,

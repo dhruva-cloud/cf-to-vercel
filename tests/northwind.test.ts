@@ -132,7 +132,7 @@ describe("the Northwind presets", () => {
     expect(by.get("/account/*")?.edgeFunctions.map((f) => [f.kind, f.name])).toEqual([["lambda-edge", "nw-session-check"]]);
     expect(by.get("/lookbook/*")).toMatchObject({ signed: true, originId: "nw-lookbook" });
     expect(by.get("/lookbook/*")?.edgeFunctions.map((f) => [f.kind, f.eventType, f.name])).toEqual([
-      ["lambda-edge", "origin-response", "nw-lookbook-watermark"],
+      ["lambda-edge", "origin-request", "nw-lookbook-watermark"],
     ]);
     expect(origins.get("nw-lookbook")?.kind).toBe("s3-oac");
     expect(a.dist.wafAclArn).toMatch(/webacl\/northwind-edge-acl/);

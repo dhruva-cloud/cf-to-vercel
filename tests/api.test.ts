@@ -4,6 +4,7 @@ import { MAX_BODY_BYTES } from "../src/lib/api/schema";
 import {
   AwsReadError,
   customPolicyIds,
+  responseHeadersPolicyIds,
   listDistributions,
   mapAwsError,
   readAwsEnv,
@@ -19,8 +20,8 @@ import { CUSTOM_POLICY, smallEstate } from "./helpers";
 const ID = "E1ABCDEFGHIJKL";
 const example = getScenario("northwind-tier3")!;
 
-/** A fake CloudFront that answers GetDistribution and GetCachePolicy from memory. */
-function fakeAws(opts: { fail?: Error; policy?: boolean } = {}) {
+/** A fake CloudFront that answers GetDistribution, GetCachePolicy and GetResponseHeadersPolicy from memory. */
+function fakeAws(opts: { fail?: Error; policy?: boolean; config?: unknown; headers?: Record<string, unknown> } = {}) {
   const sent: string[] = [];
   const client: CloudFrontLike = {
     async send(command) {
@@ -28,12 +29,18 @@ function fakeAws(opts: { fail?: Error; policy?: boolean } = {}) {
       sent.push(name);
       if (opts.fail) throw opts.fail;
       if (name === "GetDistributionCommand") {
-        const cfg = smallEstate().DistributionConfig;
+        const cfg = opts.config ?? smallEstate().DistributionConfig;
         return { Distribution: { Id: ID, DomainName: "d111abcdef.cloudfront.net", DistributionConfig: cfg } };
       }
       if (name === "GetCachePolicyCommand") {
         if (opts.policy === false) throw Object.assign(new Error("denied: arn:aws:iam::111122223333:role/x"), { name: "AccessDenied" });
         return { CachePolicy: { CachePolicyConfig: { Name: "store-policy", MinTTL: 0, DefaultTTL: 120, MaxTTL: 600 } } };
+      }
+      if (name === "GetResponseHeadersPolicyCommand") {
+        const id = (command as { input: { Id: string } }).input.Id;
+        const c = opts.headers?.[id];
+        if (!c) throw Object.assign(new Error("no such policy"), { name: "NoSuchResponseHeadersPolicy" });
+        return { ResponseHeadersPolicy: { Id: id, ResponseHeadersPolicyConfig: c } };
       }
       throw new Error("unexpected command " + name);
     },
@@ -187,6 +194,28 @@ describe("POST /api/assess: live AWS source", () => {
     expect(def.cache).toMatchObject({ source: "resolved", defaultTtl: 120 });
   });
 
+  it("reads the response headers policies a live distribution names, so a live tier matches the bundled one", async () => {
+    const tier1 = getScenario("northwind-tier1")!;
+    const cfg = (tier1.config as { DistributionConfig: unknown }).DistributionConfig;
+    const aws = fakeAws({ config: cfg, headers: tier1.resolved!.responseHeadersPolicies as Record<string, unknown> });
+    const { res, body } = await run(live, deps({ awsEnv: () => env, awsClient: () => aws.client }));
+    expect(res.status).toBe(200);
+    expect(aws.sent.filter((n) => n === "GetResponseHeadersPolicyCommand")).toHaveLength(1);
+    const product = body.assessment!.dist.behaviors.find((b) => b.pattern === "/product/*")!;
+    expect(product.responseHeaders?.headers?.map((h) => h.key)).toHaveLength(5);
+  });
+
+  it("an unreadable response headers policy is reported as not read instead of failing the request", async () => {
+    const tier1 = getScenario("northwind-tier1")!;
+    const cfg = (tier1.config as { DistributionConfig: unknown }).DistributionConfig;
+    const aws = fakeAws({ config: cfg, headers: {} });
+    const { res, body } = await run(live, deps({ awsEnv: () => env, awsClient: () => aws.client }));
+    expect(res.status).toBe(200);
+    const product = body.assessment!.dist.behaviors.find((b) => b.pattern === "/product/*")!;
+    expect(product.responseHeaders).toBeDefined();
+    expect(product.responseHeaders?.headers).toBeUndefined();
+  });
+
   it("an unreadable cache policy stays unknown instead of failing the request", async () => {
     const aws = fakeAws({ policy: false });
     const { res, body } = await run(live, deps({ awsEnv: () => env, awsClient: () => aws.client }));
@@ -217,6 +246,13 @@ describe("aws reader", () => {
     expect(customPolicyIds(dist)).toEqual([CUSTOM_POLICY]);
     expect(customPolicyIds({})).toEqual([]);
     expect(customPolicyIds({ DistributionConfig: { DefaultCacheBehavior: { CachePolicyId: "../../x" } } })).toEqual([]);
+  });
+
+  it("finds each response headers policy id once, sanitized", () => {
+    const tier3 = getScenario("northwind-tier3")!.config;
+    expect(responseHeadersPolicyIds(tier3)).toEqual(["c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c"]);
+    expect(responseHeadersPolicyIds({})).toEqual([]);
+    expect(responseHeadersPolicyIds({ DistributionConfig: { DefaultCacheBehavior: { ResponseHeadersPolicyId: "../../x" } } })).toEqual([]);
   });
 
   it("refuses an invalid id before touching the client", async () => {

@@ -12,7 +12,7 @@ option is disabled with the note "Live AWS reads are not set up in this deployme
 | --- | --- |
 | No AWS access keys exist anywhere | The function exchanges its Vercel OIDC token for short-lived credentials (`sts:AssumeRoleWithWebIdentity`). Nothing is stored in the repository, in Vercel env vars, or in your browser. |
 | Only one project can assume the role | The trust policy pins the OIDC subject to one team, one project and the production environment, with exact matches. |
-| The role can only read, and only two things | `cloudfront:GetDistribution` on named distributions and `cloudfront:GetCachePolicy`. No list, no write, no wildcard action. |
+| The role can only read, and only three things | `cloudfront:GetDistribution` on named distributions, `cloudfront:GetCachePolicy` and `cloudfront:GetResponseHeadersPolicy`. No list, no write, no wildcard action. |
 | The app only reads distributions you name | Ids in `DEMO_DISTRIBUTION_IDS` (at most 5) are the whole allow-list, and each id is validated before it reaches the AWS SDK. |
 | AWS error text never reaches the browser | It can contain account ids and ARNs, so errors are mapped to fixed messages. |
 | Origin header values are never read | A distribution can carry secret headers on its origins. The tool looks at header names only. |
@@ -20,9 +20,10 @@ option is disabled with the note "Live AWS reads are not set up in this deployme
 Use a **separate personal sandbox account** with nothing else in it, and synthetic distributions only.
 Do not point this at an employer's or a customer's account.
 
-`tests/aws-examples.test.ts` checks the example files in `aws/` for the properties above that can be
-checked offline (narrow actions, exact subject match, a disabled sample that goes through the tool).
-It cannot check anything against AWS itself; see "If something fails" below.
+`tests/aws-examples.test.ts` checks the policy files in `aws/` for the properties above that can be
+checked offline (narrow actions, exact subject match), and `tests/aws-northwind.test.ts` checks the
+Northwind sandbox configs (disabled, no placeholders left, same verdicts as the bundled tiers). Neither
+can check anything against AWS itself; see "If something fails" below.
 
 ## 0. Before you start
 
@@ -34,36 +35,51 @@ It cannot check anything against AWS itself; see "If something fails" below.
 2. **Set a billing alarm.** Create a small monthly budget in AWS Budgets with an email alert. A disabled
    distribution that serves no traffic should cost nothing under pay-as-you-go pricing, but confirm that
    against the CloudFront pricing page for your account rather than taking this document's word for it.
-3. Install and configure the AWS CLI for the **sandbox** account, with your own administrator credentials,
+3. Install and configure the AWS CLI (version 2) for the **sandbox** account, with your own administrator credentials,
    on your own machine. Those credentials are only for this one-time setup. The app never sees them.
 
-## 1. Create the sample distribution
+## 1. Create the Northwind tiers in AWS
 
-`aws/sample-distribution.example.json` is a synthetic storefront: an S3 bucket behind Origin Access
-Control (`/static/*`), an API Gateway origin (`/api/*`) and a load balancer (default). It is created
-**disabled**, so it cannot serve traffic. Its origins are placeholders, because the tool only reads
-configuration. CloudFront generally does not check that origins exist when a distribution is created, but
-that is not tested here (see the note below).
+`scripts/aws-northwind.ts` creates the three Northwind tiers as real CloudFront distributions in the sandbox
+account, built from the same files the app bundles, so a live read of a tier gives the same verdicts as the
+bundled one (`tests/aws-northwind.test.ts` checks that offline). Everything it creates costs nothing at rest:
+
+| Resource | For |
+| --- | --- |
+| 3 CloudFront distributions, **disabled** | `northwind-tier-1`, `-2` and `-3`. They serve no traffic. |
+| 2 cache policies, 1 origin request policy, 1 response headers policy | `nw-html-5m`, `nw-html-cohort-keyed`, `nw-pages-origin`, `nw-security-headers` (`aws/northwind/policies/`) |
+| 2 CloudFront Functions | `nw-edge-request`, `nw-edge-response` on the page paths of tiers 2 and 3 (`aws/northwind/functions/`) |
+| 2 Lambda@Edge functions and their IAM role `nw-lambda-edge` | `nw-session-check` on `/account/*` (tiers 2 and 3) and `nw-lookbook-watermark` on `/lookbook/*` (tier 3) (`aws/northwind/lambda/`) |
+| 2 empty private S3 buckets, 2 origin access controls | The failover snapshot and the lookbook files of tier 3. Each bucket admits only tier 3's distribution. |
+| 1 public key and key group | The signed lookbook URLs of tier 3. Only the public half is uploaded; the private half is never written anywhere. |
+
+What the sandbox copies leave out, compared with the bundled tiers:
+
+- **Custom domain names.** The aliases need a certificate for a domain you own, so the copies use their
+  `*.cloudfront.net` names.
+- **The WAF web ACL on tier 3.** A web ACL is charged monthly even with no traffic. The bundled tier 3 still
+  has it, so the app shows the WAF rows there and not in the live read.
+- **Real edge logic.** The function code is synthetic, and the watermark function passes requests through.
+  The tool reads configuration, never code.
 
 ```bash
-# One Origin Access Control, so /static/* is the interesting case (a bucket only CloudFront can read).
-OAC_ID=$(aws cloudfront create-origin-access-control \
-  --origin-access-control-config Name=cf-to-vercel-sandbox,SigningProtocol=sigv4,SigningBehavior=always,OriginAccessControlOriginType=s3 \
-  --query 'OriginAccessControl.Id' --output text)
-
-sed "s/<OAC_ID>/$OAC_ID/" aws/sample-distribution.example.json > /tmp/cf-sample.json
-
-aws cloudfront create-distribution --distribution-config file:///tmp/cf-sample.json \
-  --query 'Distribution.[Id,DomainName]' --output text
+npm run aws:northwind -- plan     # optional: print the three configs it will create; no AWS calls
+npm run aws:northwind -- up       # create them (takes a few minutes; safe to re-run if it stops)
+npm run aws:northwind -- status   # print the distribution ids and DEMO_DISTRIBUTION_IDS
 ```
 
-Keep the distribution id it prints. You can create a second, different distribution the same way (change
-`CallerReference` and the paths) and list both.
+It uses the AWS CLI with your own sandbox credentials (`AWS_PROFILE` is honored) and `zip`, and records the
+ids of what it created in `.aws-northwind.json`, which is gitignored. `down` (see "Clean up") deletes exactly
+those resources and nothing else.
 
-> **Not tested against AWS.** This file was written and checked offline. If the CLI rejects it, run
-> `aws cloudfront create-distribution --generate-cli-skeleton` to see the shape your CLI version expects,
-> or create any distribution in the console and read it with
-> `aws cloudfront get-distribution-config --id <ID>`. Anything in that shape works in the tool.
+The app origin is the bundled `origin.northwind-outfitters.example` host. To use a host you own instead,
+add `--origin-domain app.your-domain`. Nothing is ever sent to the origin, because the distributions are
+disabled.
+
+> **Not tested against AWS.** The script and its configs were written and checked offline. If a call is
+> rejected, the script stops with AWS's message and keeps what it made so far; fix the cause and run `up`
+> again. The likeliest rejections are a new account that CloudFront has not verified yet (step 0), the
+> `.example` origin host (use `--origin-domain`), and the Lambda runtime (`nodejs22.x`, set in the script).
 
 ## 2. Create the OIDC identity provider
 
@@ -85,7 +101,7 @@ Copy the two example policies, replace every `<PLACEHOLDER>`, and keep the copie
 
 ```bash
 cp aws/trust-policy.example.json /tmp/trust-policy.json   # edit: account id, team slug, project name
-cp aws/read-policy.example.json  /tmp/read-policy.json    # edit: account id, distribution id(s)
+cp aws/read-policy.example.json  /tmp/read-policy.json    # edit: account id, the three distribution ids from step 1
 
 aws iam create-role --role-name cf-to-vercel-reader \
   --assume-role-policy-document file:///tmp/trust-policy.json
@@ -126,8 +142,10 @@ not affect it.
 
 1. Open `/api/status`. It should report `"aws":{"configured":true}`.
 2. In the app, choose **Live AWS** and pick a distribution.
-3. With the sample from step 1 and no context note you should see `/static/*` as **Needs a decision** (a
-   bucket only its own distribution can read) and `/api/*` and the default path as **Proxied via Vercel**.
+3. Each Northwind distribution should give the same verdicts as the bundled tier of the same number: tier 1
+   all **Proxied via Vercel**, tier 2 with the three page paths and `/account/*` as **Needs a decision**, and
+   tier 3 with five paths as **Needs a decision**. The one difference is tier 3's firewall tab, which has no
+   WAF rule, because the sandbox copy has no web ACL.
 
 ## If something fails
 
@@ -143,16 +161,16 @@ The app shows one of these fixed messages. Each points at a specific place to lo
 ## Clean up when you are done
 
 ```bash
-# The distribution must be disabled (the sample is) and its status must be "Deployed".
-aws cloudfront get-distribution-config --id <ID> --query ETag --output text
-aws cloudfront delete-distribution --id <ID> --if-match <ETAG>
-
-aws cloudfront get-origin-access-control --id <OAC_ID> --query ETag --output text
-aws cloudfront delete-origin-access-control --id <OAC_ID> --if-match <OAC_ETAG>
+npm run aws:northwind -- down     # deletes everything step 1 created, in reverse order
 
 aws iam delete-role-policy --role-name cf-to-vercel-reader --policy-name read-demo-distributions
 aws iam delete-role --role-name cf-to-vercel-reader
 ```
+
+`down` first waits for each distribution to finish deploying, because CloudFront refuses to delete one
+before that. AWS removes Lambda@Edge replicas some time after their distribution is gone, and refuses to
+delete the functions until then; `down` says so and keeps their ids, so run it again a few hours later to
+finish (it then deletes the functions and their role).
 
 Then delete the identity provider in the IAM console, remove `AWS_ROLE_ARN` and `DEMO_DISTRIBUTION_IDS`
 from Vercel, and check the AWS billing page the next day.

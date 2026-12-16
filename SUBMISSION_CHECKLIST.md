@@ -23,7 +23,7 @@ The steps between this repository and a submission. Nothing in this file is priv
 - [ ] Open the production domain (not a per-deployment URL) in a private window. There must be no login wall.
 - [ ] Run the five-minute path from the README on the deployed site: first view, the three Northwind tiers, a constraint, a row's menu, the output tabs, Customer overview, Evals. Rehearse the tier switch before the live session, so that the demo never depends on AWS.
 - [ ] Paste a distribution of your own as JSON. Try one with no behaviors beyond the default, and one that is not valid.
-- [ ] Try *Live AWS* with the sample distribution. Confirm the rows match what the tool shows for the bundled example.
+- [ ] Try *Live AWS* with each Northwind distribution from `npm run aws:northwind -- up`. Confirm the rows match the bundled tier of the same number (tier 3 has no WAF rule live).
 - [ ] Try it on a phone-width window.
 
 ## 4. The eight sections

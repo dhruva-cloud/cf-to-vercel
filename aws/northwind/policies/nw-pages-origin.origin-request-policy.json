@@ -1,0 +1,7 @@
+{
+  "Name": "nw-pages-origin",
+  "Comment": "Northwind tier 2 and 3 pages: forward the session and experiment cookies and the viewer country (synthetic demo data)",
+  "HeadersConfig": { "HeaderBehavior": "whitelist", "Headers": { "Quantity": 1, "Items": ["CloudFront-Viewer-Country"] } },
+  "CookiesConfig": { "CookieBehavior": "whitelist", "Cookies": { "Quantity": 2, "Items": ["nw-session", "nw-exp"] } },
+  "QueryStringsConfig": { "QueryStringBehavior": "all" }
+}

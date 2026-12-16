@@ -7,7 +7,8 @@
       "Action": "cloudfront:GetDistribution",
       "Resource": [
         "arn:aws:cloudfront::<AWS_ACCOUNT_ID>:distribution/<DISTRIBUTION_ID_1>",
-        "arn:aws:cloudfront::<AWS_ACCOUNT_ID>:distribution/<DISTRIBUTION_ID_2>"
+        "arn:aws:cloudfront::<AWS_ACCOUNT_ID>:distribution/<DISTRIBUTION_ID_2>",
+        "arn:aws:cloudfront::<AWS_ACCOUNT_ID>:distribution/<DISTRIBUTION_ID_3>"
       ]
     },
     {
@@ -15,6 +16,12 @@
       "Effect": "Allow",
       "Action": "cloudfront:GetCachePolicy",
       "Resource": "arn:aws:cloudfront::<AWS_ACCOUNT_ID>:cache-policy/*"
+    },
+    {
+      "Sid": "ReadResponseHeadersPoliciesForTheirHeaders",
+      "Effect": "Allow",
+      "Action": "cloudfront:GetResponseHeadersPolicy",
+      "Resource": "arn:aws:cloudfront::<AWS_ACCOUNT_ID>:response-headers-policy/*"
     }
   ]
 }
