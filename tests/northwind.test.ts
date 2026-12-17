@@ -48,7 +48,9 @@ describe("the Northwind presets", () => {
       expect(b.failover, b.pattern).toBeUndefined();
       expect(b.signed, b.pattern).toBe(false);
     }
-    expect(a.dist.origins.map((o) => [o.id, o.shield])).toEqual([["nw-app", undefined]]);
+    // The origin is a Lambda function URL, and there is no custom domain: visitors use the cloudfront.net name.
+    expect(a.dist.origins.map((o) => [o.id, o.kind, o.shield])).toEqual([["nw-app", "lambda-url", undefined]]);
+    expect(a.dist.aliases).toEqual([]);
     expect(a.dist.wafAclArn).toBeUndefined();
     expect(a.dist.geo).toEqual({ type: "blacklist", countries: ["CU", "IR", "KP", "SY"] });
 
@@ -61,9 +63,21 @@ describe("the Northwind presets", () => {
     expect(a.meta.warnings).toEqual([]);
 
     expect(a.plan.counts).toEqual({ moves: 0, proxied: 6, stays: 0, decide: 0 });
-    expect(a.plan.todos).toEqual([]);
+    // The one thing left to do: the cloudfront.net name cannot move, so the site needs a domain on Vercel.
+    // No dedicated hostname is made, so there is no placeholder base domain to replace.
+    expect(a.plan.todos).toHaveLength(1);
+    expect(a.plan.todos[0]).toMatch(/^The distribution has no alternate domain name, so visitors use its cloudfront\.net name/);
+    expect(a.plan.rollout.map((r) => r.title)).toContain("Move visitors to the new address");
+    expect(a.plan.rollout.map((r) => r.title)).not.toContain("Lower DNS TTL, then cut over one hostname");
     expect(a.plan.firewall.map((f) => f.id)).toEqual(["geo-restriction"]);
     expect(a.invariants.filter((i) => !i.ok)).toEqual([]);
+  });
+
+  it("tier 1 rewrites every path to the Lambda function URL", async () => {
+    const a = await run("northwind-tier1");
+    const rewrites = a.plan.vercelJson.rewrites as { source: string; destination: string }[];
+    expect(rewrites).toHaveLength(6);
+    for (const r of rewrites) expect(r.destination, r.source).toMatch(/^https:\/\/[a-z0-9]{32}\.lambda-url\.us-east-1\.on\.aws\//);
   });
 
   it("tier 1 turns the headers policy into one catch-all headers entry, not three copies", async () => {
@@ -83,9 +97,11 @@ describe("the Northwind presets", () => {
 
   it("tier 2 adds two CloudFront Functions on the page paths and a Lambda@Edge session check on /account/*", async () => {
     const [t1, t2] = await Promise.all([run("northwind-tier1"), run("northwind-tier2")]);
-    expect(t2.dist.origins).toEqual(t1.dist.origins);
+    // Tier 1's app origin is a Lambda function URL with no custom domain; from tier 2 on it is the app's own
+    // host behind the storefront's domain. The origin id, the paths and the country block carry over.
+    expect(t2.dist.origins.map((o) => o.id)).toEqual(t1.dist.origins.map((o) => o.id));
     expect(t2.dist.geo).toEqual(t1.dist.geo);
-    expect(t2.dist.aliases).toEqual(t1.dist.aliases);
+    expect(t2.dist.aliases).toEqual(["northwind-outfitters.example", "www.northwind-outfitters.example"]);
     const by = rowsByPattern(t2);
     for (const p of HTML) {
       expect(by.get(p)?.edgeFunctions.map((f) => [f.kind, f.eventType, f.name]), p).toEqual([
@@ -174,7 +190,8 @@ describe("the Northwind presets and the standing constraints", () => {
     expect(text).not.toMatch(/AKIA[0-9A-Z]{16}|-----BEGIN/);
     for (const id of IDS) {
       const hosts = JSON.stringify(getScenario(id)!.config).match(/"DomainName": ?"[^"]+"/g) ?? [];
-      for (const h of hosts) expect(h, id).toMatch(/\.example"|\.s3\.us-east-1\.amazonaws\.com"/);
+      // `.example` hosts, placeholder bucket hosts, and in tier 1 a made-up Lambda function URL id.
+      for (const h of hosts) expect(h, id).toMatch(/\.example"|\.s3\.us-east-1\.amazonaws\.com"|"abcd1234efgh5678abcd1234efgh5678\.lambda-url\.us-east-1\.on\.aws"/);
     }
   });
 });

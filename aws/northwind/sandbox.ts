@@ -34,7 +34,8 @@ export const PLACEHOLDERS = {
     "northwind-outfitters-snapshot.s3.us-east-1.amazonaws.com": "snapshot",
     "northwind-outfitters-lookbook.s3.us-east-1.amazonaws.com": "lookbook",
   },
-  appOrigin: "origin.northwind-outfitters.example",
+  /** The app origin's host: a made-up Lambda function URL in tier 1, a `.example` host in tiers 2 and 3. */
+  appOrigins: ["abcd1234efgh5678abcd1234efgh5678.lambda-url.us-east-1.on.aws", "origin.northwind-outfitters.example"],
 } as const;
 
 export const CLOUDFRONT_FUNCTIONS = ["nw-edge-request", "nw-edge-response"] as const;
@@ -53,7 +54,7 @@ export interface SandboxIds {
   /** CloudFront Function name -> its ARN; Lambda function name -> its published version ARN. */
   arns: Record<string, string>;
   buckets: { snapshot: string; lookbook: string };
-  /** Domain name for the app origin. The bundled `.example` host is used unless the caller has a real one. */
+  /** Domain name for the app origin, such as a Lambda function URL host. The bundled placeholder host is used unless the caller has a real one. */
   appOriginDomain?: string;
 }
 
@@ -79,7 +80,7 @@ export function sandboxConfig(bundled: unknown, s: SandboxIds): Raw {
 
   const origins = isObj(cfg.Origins) && Array.isArray(cfg.Origins.Items) ? (cfg.Origins.Items as Raw[]) : [];
   for (const o of origins) {
-    if (o.DomainName === PLACEHOLDERS.appOrigin && s.appOriginDomain) o.DomainName = s.appOriginDomain;
+    if ((PLACEHOLDERS.appOrigins as readonly unknown[]).includes(o.DomainName) && s.appOriginDomain) o.DomainName = s.appOriginDomain;
     const bucket = PLACEHOLDERS.buckets[o.DomainName as keyof typeof PLACEHOLDERS.buckets];
     if (bucket) o.DomainName = `${s.buckets[bucket]}.s3.us-east-1.amazonaws.com`;
     o.OriginAccessControlId = swap(PLACEHOLDERS.originAccessControls, o.OriginAccessControlId, s.ids, "origin access control");

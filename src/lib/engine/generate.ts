@@ -31,6 +31,13 @@ import type {
 const SCHEMA_URL = "https://openapi.vercel.sh/vercel.json";
 const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/;
 const PLACEHOLDER_HOST = "replace-with-distribution-id.cloudfront.net";
+const CLOUDFRONT_NAME = /^[a-z0-9]{1,64}\.cloudfront\.net$/;
+
+/** The distribution's own cloudfront.net name for the plan's sentences. Any other value read from the input is not quoted. */
+function cloudfrontName(dist: Distribution, fallback: string): string {
+  const name = dist.domainName?.toLowerCase();
+  return name && CLOUDFRONT_NAME.test(name) ? name : fallback;
+}
 
 interface RewriteEntry {
   source: string;
@@ -181,7 +188,6 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
   const hostnames = new Set<string>();
   const regions: string[] = [];
   const base = baseDomain(dist.aliases);
-  if (!base) todos.push("No usable alias in the config, so example.com is used as a placeholder base domain for any dedicated hostnames. Replace it.");
   const domain = base ?? "example.com";
 
   const addRisk = (row: Row, text: string) => {
@@ -421,6 +427,15 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
   for (const h of hostnames) {
     todos.push(`Create ${h} (CNAME to the CloudFront distribution), add it as an alternate domain name, and cover it with an ACM certificate in us-east-1.`);
   }
+  // Only a dedicated hostname uses the base domain, so the placeholder is worth a to-do only when one was made.
+  if (!base && hostnames.size) {
+    todos.unshift("No usable alias in the config, so example.com is used as a placeholder base domain for the dedicated hostnames. Replace it.");
+  }
+  if (!dist.aliases.length) {
+    todos.push(
+      `The distribution has no alternate domain name, so visitors use ${cloudfrontName(dist, "its cloudfront.net name")}, which only CloudFront can answer. Add the domain the site will use to the Vercel project; the old address keeps reaching CloudFront until the distribution is disabled.`,
+    );
+  }
 
   // General notes.
   if (rewrites.length) {
@@ -546,11 +561,20 @@ function buildRollout(a: {
       capabilityIds: ["migration.incremental"],
     });
   }
-  steps.push({
-    title: "Lower DNS TTL, then cut over one hostname",
-    detail: `Lower the record TTL a day or two ahead. Move ${a.dist.aliases[0] ?? "one hostname"} first. Rollback is pointing the record back at CloudFront, which stays untouched.`,
-    capabilityIds: ["aws.migration-guide", "migration.incremental"],
-  });
+  if (a.dist.aliases.length) {
+    steps.push({
+      title: "Lower DNS TTL, then cut over one hostname",
+      detail: `Lower the record TTL a day or two ahead. Move ${a.dist.aliases[0]} first. Rollback is pointing the record back at CloudFront, which stays untouched.`,
+      capabilityIds: ["aws.migration-guide", "migration.incremental"],
+    });
+  } else {
+    // A cloudfront.net name belongs to AWS: no DNS change can send its visitors to Vercel.
+    steps.push({
+      title: "Move visitors to the new address",
+      detail: `There is no DNS record to cut over: visitors use ${cloudfrontName(a.dist, "the distribution's cloudfront.net name")}, which only CloudFront can answer. Publish the domain on the Vercel project in place of the old address. To keep old links working, a CloudFront Function on the distribution can redirect them to the new domain. Rollback is publishing the old address again; the distribution stays untouched.`,
+      capabilityIds: ["aws.migration-guide", "migration.incremental"],
+    });
+  }
   steps.push({
     title: "Watch, then retire",
     detail: `Compare error rates and latency for a few days. Then retire what no longer serves traffic${a.retired.length ? ` (origins: ${a.retired.join(", ")})` : ""}. Keep the WAF ACL on any hostname still served by CloudFront.`,

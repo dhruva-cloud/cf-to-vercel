@@ -24,12 +24,12 @@ const NAMES = ["nw-html-5m", "nw-html-cohort-keyed", "nw-pages-origin", "nw-secu
 const fake: SandboxIds = {
   ids: Object.fromEntries(NAMES.map((n, i) => [n, n.endsWith("-oac") ? `E3SANDBOX${i}ABC` : `00000000-1111-2222-3333-00000000000${i}`])),
   arns: {
-    "nw-edge-request": "arn:aws:cloudfront::444455556666:function/nw-edge-request",
-    "nw-edge-response": "arn:aws:cloudfront::444455556666:function/nw-edge-response",
-    "nw-session-check": "arn:aws:lambda:us-east-1:444455556666:function:nw-session-check:1",
-    "nw-lookbook-watermark": "arn:aws:lambda:us-east-1:444455556666:function:nw-lookbook-watermark:1",
+    "nw-edge-request": "arn:aws:cloudfront::123456789012:function/nw-edge-request",
+    "nw-edge-response": "arn:aws:cloudfront::123456789012:function/nw-edge-response",
+    "nw-session-check": "arn:aws:lambda:us-east-1:123456789012:function:nw-session-check:1",
+    "nw-lookbook-watermark": "arn:aws:lambda:us-east-1:123456789012:function:nw-lookbook-watermark:1",
   },
-  buckets: { snapshot: "northwind-outfitters-snapshot-444455556666", lookbook: "northwind-outfitters-lookbook-444455556666" },
+  buckets: { snapshot: "northwind-outfitters-snapshot-123456789012", lookbook: "northwind-outfitters-lookbook-123456789012" },
 };
 
 /** The resolved policies a live read of the sandbox copy would return, keyed by the sandbox ids. */
@@ -96,9 +96,12 @@ describe("the Northwind sandbox configs", () => {
     expect(() => sandboxConfig(t2.config, { ...fake, arns })).toThrow(/nw-session-check/);
   });
 
-  it("use a real app origin domain when one is given", () => {
-    const cfg = sandboxConfig(SCENARIOS[0].config, { ...fake, appOriginDomain: "app.my-domain.dev" });
-    expect(JSON.stringify(cfg)).toContain('"DomainName":"app.my-domain.dev"');
+  it("use a real app origin domain when one is given, in place of either placeholder host", () => {
+    for (const s of SCENARIOS) {
+      const text = JSON.stringify(sandboxConfig(s.config, { ...fake, appOriginDomain: "fn0example.lambda-url.us-east-1.on.aws" }));
+      expect(text, s.id).toContain('"DomainName":"fn0example.lambda-url.us-east-1.on.aws"');
+      for (const p of PLACEHOLDERS.appOrigins) expect(text, s.id).not.toContain(p);
+    }
   });
 });
 

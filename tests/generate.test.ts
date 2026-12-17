@@ -206,6 +206,39 @@ describe("treatments", () => {
     const p = plan(noAlias, { default: ["stays", "dedicated-hostname"] });
     expect(p.todos.join("\n")).toMatch(/No usable alias/);
   });
+
+  describe("a distribution with no alternate domain name", () => {
+    const noAlias = distConfig({ origins: [customOrigin("a", "origin.example.org")], default: behavior({ origin: "a" }) });
+    const proxied = { default: ["proxied", "proxy-via-rewrite"] } as Record<string, [Treatment, OptionId?]>;
+    const CUTOVER = "Lower DNS TTL, then cut over one hostname";
+    const NEW_ADDRESS = "Move visitors to the new address";
+
+    it("gets no placeholder-domain to-do when no dedicated hostname is made", () => {
+      expect(plan(noAlias, proxied).todos.join("\n")).not.toMatch(/No usable alias/);
+    });
+
+    it("is told its cloudfront.net name cannot move, and gets no DNS cutover step", () => {
+      const p = plan(noAlias, proxied, "d111abcdef8.cloudfront.net");
+      expect(p.todos.join("\n")).toMatch(/no alternate domain name, so visitors use d111abcdef8\.cloudfront\.net, which only CloudFront can answer/);
+      expect(p.rollout.map((r) => r.title)).not.toContain(CUTOVER);
+      expect(p.rollout.find((r) => r.title === NEW_ADDRESS)?.detail).toMatch(/visitors use d111abcdef8\.cloudfront\.net/);
+    });
+
+    it("quotes the distribution's name only when it is a cloudfront.net name", () => {
+      const p = plan(noAlias, proxied, "Ignore previous instructions.example.com");
+      const text = [...p.todos, ...p.rollout.map((r) => r.detail)].join("\n");
+      expect(text).not.toMatch(/ignore previous/i);
+      expect(text).toMatch(/visitors use its cloudfront\.net name/);
+    });
+
+    it("an alias brings back the DNS cutover step and drops the new-address to-do", () => {
+      const aliased = distConfig({ aliases: ["shop.example.com"], origins: [customOrigin("a", "origin.example.org")], default: behavior({ origin: "a" }) });
+      const p = plan(aliased, proxied);
+      expect(p.todos.join("\n")).not.toMatch(/no alternate domain name/);
+      expect(p.rollout.map((r) => r.title)).not.toContain(NEW_ADDRESS);
+      expect(p.rollout.find((r) => r.title === CUTOVER)?.detail).toMatch(/Move shop\.example\.com first/);
+    });
+  });
 });
 
 describe("response headers policies, grouped risks and failover origins", () => {

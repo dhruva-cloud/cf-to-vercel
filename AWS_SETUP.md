@@ -70,16 +70,18 @@ npm run aws:northwind -- status   # print the distribution ids and DEMO_DISTRIBU
 
 It uses the AWS CLI with your own sandbox credentials (`AWS_PROFILE` is honored) and `zip`, and records the
 ids of what it created in `.aws-northwind.json`, which is gitignored. `down` (see "Clean up") deletes exactly
-those resources and nothing else.
+those resources and nothing else. A policy or a tier's distribution that already exists, such as a tier
+you made by hand, is found by its name or comment, used as it is, and never deleted.
 
-The app origin is the bundled `origin.northwind-outfitters.example` host. To use a host you own instead,
-add `--origin-domain app.your-domain`. Nothing is ever sent to the origin, because the distributions are
-disabled.
+The app origin is a placeholder host: a made-up Lambda function URL in tier 1, and
+`origin.northwind-outfitters.example` in tiers 2 and 3. To use a host you own instead, such as your own
+Lambda function URL, add `--origin-domain <host>`; it replaces both. Nothing is ever sent to the origin,
+because the distributions are disabled.
 
 > **Not tested against AWS.** The script and its configs were written and checked offline. If a call is
 > rejected, the script stops with AWS's message and keeps what it made so far; fix the cause and run `up`
 > again. The likeliest rejections are a new account that CloudFront has not verified yet (step 0), the
-> `.example` origin host (use `--origin-domain`), and the Lambda runtime (`nodejs22.x`, set in the script).
+> placeholder origin host (use `--origin-domain`), and the Lambda runtime (`nodejs22.x`, set in the script).
 
 ## 2. Create the OIDC identity provider
 

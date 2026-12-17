@@ -37,6 +37,9 @@ function unavailable(e: unknown): ModelUnavailableError {
   const msg = err instanceof Error ? err.message : "";
   const status = APICallError.isInstance(err) ? err.statusCode : undefined;
   const body = APICallError.isInstance(err) && typeof err.responseBody === "string" ? err.responseBody : "";
+  // For the server logs only: the error class, HTTP status and the Gateway's error type, never a message.
+  const type = body.match(/"type"\s*:\s*"([a-z_]{1,64})"/)?.[1];
+  console.error("model call failed", { name: name || typeof err, status, type });
   if (/abort|timeout/i.test(name) || /abort|timed? ?out/i.test(msg)) return new ModelUnavailableError("model call timed out");
   // A spent AI Gateway budget answers 402 with type quota_for_entity_exceeded, and the SDK may surface it under
   // another status or class. This check comes before the credentials one because the key-budget message

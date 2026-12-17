@@ -41,11 +41,11 @@ Three bundled examples describe one fictional storefront, Northwind Outfitters, 
 
 | Tier | What is in the configuration | What the tool does with it |
 | --- | --- | --- |
-| 1. Routes, geo, caching, headers | Six path behaviors on one HTTPS origin, a country block, cache policies, a security-headers policy. No functions. | All six paths are proxied. The headers become one `headers` entry and the country block becomes a firewall rule. |
+| 1. Routes, geo, caching, headers | Six path behaviors on one Lambda function URL origin, a country block, cache policies, a security-headers policy. No functions and no custom domain: visitors use the cloudfront.net name. | All six paths are proxied. The headers become one `headers` entry and the country block becomes a firewall rule. The plan notes that the cloudfront.net name cannot move, so the site takes the domain added on Vercel. |
 | 2. Tier 1 plus edge code with a Vercel counterpart | A viewer-request and a viewer-response CloudFront Function on the page paths, a cache key that includes a cohort header, and a Lambda@Edge session check on `/account/*`. | The three page paths and `/account/*` need a decision, because the function code is not in the configuration. Each can be rebuilt as Next.js middleware. The static, image and API paths stay proxied. |
 | 3. Tier 2 plus no one-to-one equivalent | Origin Shield, failover to an S3 snapshot, signed downloads from a private bucket with a Lambda@Edge watermark (it stamps each PDF on the origin request), a WAF ACL. | Five paths need a decision. The tool says what a rewrite cannot carry over: failover, Origin Shield, the signature check, the watermark. |
 
-The paths, security headers, cohort cache key and the kinds of edge logic follow the author's own Northwind storefront lab (a Next.js app on a Linode VM). The configurations themselves are invented: account id `111122223333`, `.example` hostnames, a placeholder certificate and key group. The bundled tiers need no AWS account or credentials.
+The paths, security headers, cohort cache key and the kinds of edge logic follow the author's own Northwind storefront lab (a Next.js app on a Linode VM). The configurations themselves are invented: account id `111122223333`, `.example` hostnames, a made-up Lambda function URL in tier 1, a placeholder certificate and key group. Tier 1 has the same configuration as a distribution the author runs in a sandbox account, apart from its hostname and policy ids. The bundled tiers need no AWS account or credentials.
 
 ## How it works
 

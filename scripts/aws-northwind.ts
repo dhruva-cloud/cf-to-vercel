@@ -7,10 +7,12 @@
  *   npm run aws:northwind -- down      delete everything `up` created, in reverse order (safe to re-run)
  *   npm run aws:northwind -- plan      print the three distribution configs with stand-in ids; no AWS calls
  *
- * Options: --origin-domain <host>  a real domain for the app origin (default: the bundled .example host)
+ * Options: --origin-domain <host>  a real domain for the app origin, such as a Lambda function URL host
+ *                                  (default: the bundled placeholder host)
  *
  * It runs the AWS CLI with your own credentials (AWS_PROFILE is honored). The ids of what it creates are kept
- * in .aws-northwind.json (gitignored), so `down` deletes exactly that and nothing else.
+ * in .aws-northwind.json (gitignored), so `down` deletes exactly that and nothing else. A policy or a tier's
+ * distribution that already exists, such as a tier made by hand, is used as it is and never deleted.
  */
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -44,6 +46,8 @@ interface State {
   publicKeyId?: string;
   roleArn?: string;
   distributions: Record<string, { id: string; arn: string; domainName: string }>;
+  /** What existed before `up` ran (found by name or comment): `up` uses it, `down` leaves it alone. */
+  found?: { policies: string[]; distributions: Record<string, { id: string; arn: string; domainName: string }> };
 }
 
 const load = (): State =>
@@ -109,8 +113,9 @@ async function up(originDomain?: string) {
       ? String((found[key] as Item).Id)
       : String((aws("cloudfront", `create-${kind}-policy`, `--${kind}-policy-config`, file(config))[key] as Item).Id);
     s.ids[name] = id;
+    if (found) s.found = { policies: [...(s.found?.policies ?? []), name], distributions: s.found?.distributions ?? {} };
     save(s);
-    log(`  ${found ? "found" : "created"} ${kind} policy ${name}: ${id}`);
+    log(`  ${found ? "found (left in place by down)" : "created"} ${kind} policy ${name}: ${id}`);
   };
   log("Policies");
   policy("cache", "nw-html-5m", JSON.parse(read("policies/nw-html-5m.cache-policy.json")));
@@ -232,8 +237,19 @@ async function up(originDomain?: string) {
 
   log("Distributions (disabled)");
   const ids = sandboxIds(s, originDomain);
+  // A tier made outside this script carries the bundled comment. Creating it again would reuse its
+  // CallerReference with a different config, which CloudFront rejects, so the one found is used instead.
+  const listed = items(aws("cloudfront", "list-distributions").DistributionList);
   for (const t of TIERS) {
-    if (s.distributions[t.id]) continue;
+    if (s.distributions[t.id] || s.found?.distributions[t.id]) continue;
+    const existing = listed.find((d) => d.Comment === t.config.DistributionConfig.Comment);
+    if (existing) {
+      const d = { id: String(existing.Id), arn: String(existing.ARN), domainName: String(existing.DomainName) };
+      s.found = { policies: s.found?.policies ?? [], distributions: { ...s.found?.distributions, [t.id]: d } };
+      save(s);
+      log(`  ${t.id}: found ${d.id} (${d.domainName}), made outside this script; used as it is, never deleted by down`);
+      continue;
+    }
     const out = aws("cloudfront", "create-distribution", "--distribution-config", file(sandboxConfig(t.config, ids)));
     const d = out.Distribution as Item;
     s.distributions[t.id] = { id: String(d.Id), arn: String(d.ARN), domainName: String(d.DomainName) };
@@ -242,7 +258,7 @@ async function up(originDomain?: string) {
   }
 
   // Tier 3's buckets admit only tier 3's distribution, the way an OAC bucket policy normally does.
-  const t3 = s.distributions["northwind-tier3"];
+  const t3 = s.distributions["northwind-tier3"] ?? s.found!.distributions["northwind-tier3"];
   for (const role of ["snapshot", "lookbook"] as const) {
     const bucket = s.buckets[role]!;
     aws("s3api", "put-bucket-policy", "--bucket", bucket, "--policy", JSON.stringify({
@@ -334,6 +350,12 @@ async function down() {
   }
   for (const [name, kind] of [["nw-html-5m", "cache"], ["nw-html-cohort-keyed", "cache"], ["nw-pages-origin", "origin-request"], ["nw-security-headers", "response-headers"]] as const) {
     if (!s.ids[name]) continue;
+    if (s.found?.policies.includes(name)) {
+      log(`left ${name} in place: it existed before "up" ran`);
+      delete s.ids[name];
+      save(s);
+      continue;
+    }
     withEtag(["cloudfront", `get-${kind}-policy`, "--id", s.ids[name]], ["cloudfront", `delete-${kind}-policy`, "--id", s.ids[name]], name);
     delete s.ids[name];
     save(s);
@@ -368,6 +390,7 @@ async function down() {
     log(`deleted role ${ROLE}`);
   }
   if (!pending) {
+    for (const [tier, d] of Object.entries(s.found?.distributions ?? {})) log(`left ${tier} (${d.id}) in place: it was made outside this script`);
     rmSync(STATE_FILE, { force: true });
     log("Everything the script created is deleted.");
   }
@@ -377,11 +400,14 @@ async function down() {
 
 function status() {
   const s = load();
-  const ds = Object.entries(s.distributions);
-  if (!ds.length) return log("No Northwind distributions recorded in .aws-northwind.json.");
-  log("\nNorthwind distributions (disabled):");
-  for (const [tier, d] of ds) log(`  ${tier}: ${d.id}  ${d.domainName}`);
-  log(`\nDEMO_DISTRIBUTION_IDS=${ds.map(([, d]) => d.id).join(",")}`);
+  const made = Object.entries(s.distributions);
+  const found = Object.entries(s.found?.distributions ?? {});
+  if (!made.length && !found.length) return log("No Northwind distributions recorded in .aws-northwind.json.");
+  log("\nNorthwind distributions:");
+  for (const [tier, d] of made) log(`  ${tier}: ${d.id}  ${d.domainName}  (created disabled by this script)`);
+  for (const [tier, d] of found) log(`  ${tier}: ${d.id}  ${d.domainName}  (found: made outside this script)`);
+  const all = [...made, ...found].sort(([a], [b]) => a.localeCompare(b));
+  log(`\nDEMO_DISTRIBUTION_IDS=${all.map(([, d]) => d.id).join(",")}`);
   log("Use those ids in the read policy (AWS_SETUP.md, step 3) and in the Vercel project's environment variables.");
   log("\nHow the sandbox copies differ from the bundled tiers:");
   for (const d of SANDBOX_DIFFERENCES) log(`  - ${d}`);

@@ -56,12 +56,12 @@ const SESSION = "The Lambda@Edge session check becomes a check in Next.js middle
 
 const WHY: Record<Tier, Record<string, string>> = {
   1: {
-    b0: "The app stays on the VM for now, so its build assets do too. A plain rewrite carries the path over.",
-    b1: IMAGES,
-    b2: API,
+    b0: "The storefront stays on its Lambda function for now, so its build assets do too. A plain rewrite carries the path over.",
+    b1: "Images come from the Lambda function too. Vercel forwards to it and caches them under the same policy.",
+    b2: "The API stays on the Lambda function. Vercel forwards to it and turns off its own caching, as CloudFront's CachingDisabled policy did.",
     b3: "Proxied with the same five-minute cache. The security headers policy becomes a headers entry in vercel.json.",
     b4: "Same as product pages.",
-    default: "The home page and everything else is proxied, so Vercel sits in front without changing the app.",
+    default: "The home page and everything else is proxied, so Vercel sits in front without changing the origin.",
   },
   2: {
     b0: BUILD,
@@ -142,19 +142,19 @@ export default async function OverviewPage() {
         <section id="problem" aria-labelledby="h-problem">
           <h2 id="h-problem">1. Problem</h2>
           <p>
-            Northwind Outfitters sells outdoor gear from a Next.js storefront that runs on a Linode VM behind one
-            CloudFront distribution. The team wants Vercel in front for preview deployments and a faster release loop.
-            How hard that is depends on how much of CloudFront they use, so the example comes in three tiers, each the
-            previous one plus more:
+            Northwind Outfitters sells outdoor gear from a storefront behind one CloudFront distribution. The team wants
+            Vercel in front for preview deployments and a faster release loop. How hard that is depends on how much of
+            CloudFront they use, so the example comes in three tiers, each adding to the paths of the one before:
           </p>
           <ul>
             <li>
               <strong>Tier 1, configuration only.</strong> Path routing, a country block, cache policies and a security
-              headers policy. Every path translates one-to-one into a rewrite.
+              headers policy, in front of a Lambda function URL. There is no custom domain yet: shoppers use the
+              distribution&apos;s cloudfront.net name. Every path translates one-to-one into a rewrite.
             </li>
             <li>
-              <strong>Tier 2, edge code with a Vercel counterpart.</strong> Two CloudFront Functions on the page paths and a
-              Lambda@Edge session check on <code>/account/*</code>. Each can be rebuilt as Next.js middleware, but a person
+              <strong>Tier 2, edge code with a Vercel counterpart.</strong> The storefront is a Next.js app on a Linode VM
+              behind its own domain, with two CloudFront Functions on the page paths and a Lambda@Edge session check on <code>/account/*</code>. Each can be rebuilt as Next.js middleware, but a person
               has to read the code first.
             </li>
             <li>
@@ -174,11 +174,12 @@ export default async function OverviewPage() {
             <dt>Vercel&apos;s role</dt>
             <dd>
               Replace the CDN in front of the app, and in tiers 2 and 3 run the app itself, with the edge functions rebuilt
-              as middleware. Connect to everything that stays on the VM through rewrites.
+              as middleware. Connect to everything that stays on the origin through rewrites.
             </dd>
             <dt>Stays outside Vercel</dt>
             <dd>
-              The Linode VM and what runs on it (images and the API). In tier 3, the S3 buckets and CloudFront for the
+              The origin and what runs on it (images and the API): the Lambda function in tier 1, the Linode VM in tiers 2
+              and 3. In tier 3, the S3 buckets and CloudFront for the
               lookbook hostname. DNS and the certificates. The model providers, which are reached through AI Gateway.
             </dd>
           </dl>
@@ -455,7 +456,8 @@ export default async function OverviewPage() {
             <li>
               <strong>Cut over in steps.</strong> Lower DNS TTLs ahead of time. Shift a small share of traffic with
               weighted DNS if your provider supports it, or cut over in a quiet window with the old record ready. Leave
-              the CloudFront distribution untouched.
+              the CloudFront distribution untouched. Tier 1 has no custom domain, so there is no record to move: the site
+              takes the domain added to the Vercel project, and the cloudfront.net name keeps reaching CloudFront.
             </li>
             <li>
               <strong>Watch, then retire.</strong> Compare error rate, latency and cache hit ratio per path against the
@@ -464,7 +466,8 @@ export default async function OverviewPage() {
             </li>
           </ol>
           <p>
-            Rollback at any step is a DNS change back to CloudFront, because nothing was deleted along the way.
+            Rollback at any step is a DNS change back to CloudFront (in tier 1, publishing the old address again), because
+            nothing was deleted along the way.
           </p>
         </section>
 

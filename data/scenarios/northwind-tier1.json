@@ -1,18 +1,14 @@
 {
   "id": "northwind-tier1",
   "title": "Northwind tier 1: routes, geo, caching, headers",
-  "summary": "A Next.js storefront on a Linode VM behind CloudFront, using configuration only: path routing, a country block, cache policies and a security-headers policy. Every path can be proxied.",
-  "note": "Northwind Outfitters sells outdoor gear from a Next.js storefront that runs on a Linode VM behind CloudFront. Product and category pages are cached for a few minutes. The team wants Vercel in front first, with the app origin staying where it is for now. Static files and the API come from the same origin. There are no edge functions: routing, the country block and the security headers all live in the CloudFront configuration.",
+  "summary": "A storefront on a Lambda function URL behind CloudFront, with no custom domain, using configuration only: path routing, a country block, cache policies and a security-headers policy. Every path can be proxied.",
+  "note": "Northwind Outfitters sells outdoor gear. The storefront is served by a Lambda function URL behind CloudFront, and it has no custom domain yet: shoppers use the distribution's cloudfront.net address. Product and category pages are cached for a few minutes. The team wants Vercel in front first, with the origin staying where it is for now. Static files and the API come from the same origin. There are no edge functions: routing, the country block and the security headers all live in the CloudFront configuration.",
   "config": {
     "ETag": "E2EXAMPLEETAG",
     "DistributionConfig": {
       "CallerReference": "northwind-tier-1",
       "Aliases": {
-        "Quantity": 2,
-        "Items": [
-          "northwind-outfitters.example",
-          "www.northwind-outfitters.example"
-        ]
+        "Quantity": 0
       },
       "DefaultRootObject": "",
       "Origins": {
@@ -20,7 +16,7 @@
         "Items": [
           {
             "Id": "nw-app",
-            "DomainName": "origin.northwind-outfitters.example",
+            "DomainName": "abcd1234efgh5678abcd1234efgh5678.lambda-url.us-east-1.on.aws",
             "OriginPath": "",
             "CustomHeaders": {
               "Quantity": 0
@@ -128,8 +124,7 @@
               "Quantity": 0
             },
             "FieldLevelEncryptionId": "",
-            "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
-            "OriginRequestPolicyId": ""
+            "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6"
           },
           {
             "PathPattern": "/img/*",
@@ -166,8 +161,7 @@
               "Quantity": 0
             },
             "FieldLevelEncryptionId": "",
-            "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
-            "OriginRequestPolicyId": ""
+            "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6"
           },
           {
             "PathPattern": "/api/*",
@@ -310,10 +304,7 @@
       "PriceClass": "PriceClass_100",
       "Enabled": true,
       "ViewerCertificate": {
-        "CloudFrontDefaultCertificate": false,
-        "ACMCertificateArn": "arn:aws:acm:us-east-1:111122223333:certificate/00000000-0000-0000-0000-000000000000",
-        "SSLSupportMethod": "sni-only",
-        "MinimumProtocolVersion": "TLSv1.2_2021"
+        "CloudFrontDefaultCertificate": true
       },
       "Restrictions": {
         "GeoRestriction": {
