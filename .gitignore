@@ -37,6 +37,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# ids of the Northwind sandbox resources in your AWS account (scripts/aws-northwind.ts)
+.aws-northwind.json
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

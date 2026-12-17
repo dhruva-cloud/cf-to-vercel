@@ -157,7 +157,7 @@ describe("curveballs: only affected rows are re-asked, and everything else stays
     await assess({ config: cfg, note: NOTE + " Extra sentence.", prior: a.meta.snapshot }, { picker });
     expect(calls[0]).toHaveLength(a.rows.length);
     calls.length = 0;
-    const other = getScenario("docs-site")!;
+    const other = getScenario("northwind-tier1")!;
     await assess({ config: other.config, note: NOTE, prior: a.meta.snapshot }, { picker });
     expect(calls[0].length).toBeGreaterThan(0);
   });

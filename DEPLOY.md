@@ -38,10 +38,11 @@ Nothing is required for the rules-only app. Set these in **Production** as neede
 code to AI Gateway with the project's OIDC token. Use a key only for local work (`.env.example`).
 
 Cost: AI Gateway usage is billed to your team at the model's list price, and Vercel's model pages say teams
-that have never paid get $5 of credit every 30 days (checked 2026-12-10). One assessment of the Acme example
-is about 3,000 input tokens and probably around 1,000 output tokens, which is a cent or two with the default
-model. That is an estimate: the input size was measured, the output size was not, because no real model could
-be called from the build environment.
+that have never paid get $5 of credit every 30 days (checked 2026-12-10). One assessment of a five-path example
+(since removed) was about 3,000 input tokens and probably around 1,000 output tokens, which is a cent or two
+with the default model. The Northwind tiers have six to eight paths, so expect somewhat more. That is an
+estimate: the input size was measured on the old example, the output size was not measured at all, because no
+real model could be called from the build environment.
 
 ## 4. Deploy and check
 

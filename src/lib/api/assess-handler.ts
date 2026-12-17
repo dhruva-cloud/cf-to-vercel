@@ -13,7 +13,7 @@ import {
 import { assess, type AssessInput, type Picker } from "../engine/assess";
 import type { PresetId } from "../engine/types";
 import { clean } from "../engine/util";
-import { getScenario } from "../scenarios";
+import { assessInputFor, getScenario } from "../scenarios";
 import { AssessRequestSchema, MAX_BODY_BYTES } from "./schema";
 
 /**
@@ -57,10 +57,13 @@ export async function handleAssess(req: Request, deps: Deps): Promise<Response> 
     // 1. Where does the config come from?
     let config: unknown;
     let live: LiveDistribution | undefined;
+    // A saved scenario brings the policies its config refers to; a live read looks them up instead.
+    let saved: ReturnType<typeof assessInputFor> | undefined;
     if (body.source.kind === "scenario") {
       const s = getScenario(body.source.id);
       if (!s) return fail(404, "Unknown scenario.");
-      config = s.config;
+      saved = assessInputFor(s);
+      config = saved.config;
     } else if (body.source.kind === "json") {
       config = body.source.config;
     } else {
@@ -100,7 +103,8 @@ export async function handleAssess(req: Request, deps: Deps): Promise<Response> 
       constraints: [...presets],
       prior: body.prior,
       overrides: body.overrides,
-      resolvedCachePolicies: live?.resolvedCachePolicies,
+      resolvedCachePolicies: live?.resolvedCachePolicies ?? saved?.resolvedCachePolicies,
+      resolvedResponseHeadersPolicies: live?.resolvedResponseHeadersPolicies ?? saved?.resolvedResponseHeadersPolicies,
       distributionMeta: live ? { id: live.id, domainName: live.domainName } : undefined,
       unmappedConstraints: unmapped,
       rulesOnlyReason: modelOn ? undefined : rulesOnlyReason,

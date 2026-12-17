@@ -2,7 +2,7 @@
 
 When a site that runs behind Amazon CloudFront moves to Vercel, the first question is what happens to each path. This tool answers it one path at a time. For every CloudFront behavior it says whether the path **moves** to Vercel, is **proxied** by Vercel to its AWS origin, **stays** in AWS, or needs a person to **decide**, and it says why.
 
-Give it a distribution (read from a sandbox AWS account, pasted as JSON, or one of five bundled examples) and an optional note about the estate. You get a verdict for each path, a generated `vercel.json`, firewall rules to create, a list of what stays in AWS, risks and a rollout plan.
+Give it a distribution (read from a sandbox AWS account, pasted as JSON, or one of the bundled examples) and an optional note about the estate. You get a verdict for each path, a generated `vercel.json`, firewall rules to create, a list of what stays in AWS, risks and a rollout plan.
 
 It never decides alone and never executes anything. Rules limit what a model may propose, the model picks within those limits, a person confirms or overrides, and plain code writes the output.
 
@@ -26,12 +26,26 @@ It does not:
 
 ## Try it in five minutes
 
-1. Open **Assess**. The first view is a bundled example (an online store), computed from the rules alone with no model.
-2. Tick *Origins must not be reachable from the public internet*. The paths that were going to be proxied to a public endpoint become decisions. Only those rows change, and they are marked.
-3. Open a row's *Facts, sources and options*, pick an option, and watch the `vercel.json` tab and the lists update.
-4. Open **Customer overview** for the eight-section write-up, and **Evals** for how the rules score against hand-written answer keys.
+1. Open **Assess**. The first view is *Northwind tier 1*, a bundled example (a storefront behind CloudFront), computed from the rules alone with no model. All six paths are proxied, and the `vercel.json` and firewall tabs are ready to copy.
+2. Pick *Northwind tier 2* in the example list. The same storefront now runs CloudFront Functions on its page paths and a Lambda@Edge session check on `/account/*`, so those four paths become decisions: a configuration holds a function's name, not its code.
+3. Pick *Northwind tier 3*. Origin Shield, failover to an S3 snapshot, signed downloads with a Lambda@Edge watermark and a WAF ACL are added, and five of the eight paths need a person.
+4. On any tier, tick *Origins must not be reachable from the public internet*. The paths that were going to be proxied to a public endpoint become decisions. Only those rows change, and they are marked.
+5. Open a row's *Facts, sources and options*, pick an option, and watch the `vercel.json` tab and the lists update.
+6. Open **Customer overview** for the eight-section write-up, and **Evals** for how the rules score against hand-written answer keys.
 
 With model access, *Run assessment* adds the model's picks. Without it the page says "Rules only" and still works.
+
+## The Northwind tiers: a demo without AWS
+
+Three bundled examples describe one fictional storefront, Northwind Outfitters, behind CloudFront at three levels of complexity. They have the shape of `aws cloudfront get-distribution-config` output, so the tool reads them exactly as it reads a live distribution, and switching between them needs no AWS account. To see the same three tiers in AWS, `npm run aws:northwind -- up` creates them as disabled distributions in a sandbox account (`AWS_SETUP.md`, step 1).
+
+| Tier | What is in the configuration | What the tool does with it |
+| --- | --- | --- |
+| 1. Routes, geo, caching, headers | Six path behaviors on one Lambda function URL origin, a country block, cache policies, a security-headers policy. No functions and no custom domain: visitors use the cloudfront.net name. | All six paths are proxied. The headers become one `headers` entry and the country block becomes a firewall rule. The plan notes that the cloudfront.net name cannot move, so the site takes the domain added on Vercel. |
+| 2. Tier 1 plus edge code with a Vercel counterpart | A viewer-request and a viewer-response CloudFront Function on the page paths, a cache key that includes a cohort header, and a Lambda@Edge session check on `/account/*`. | The three page paths and `/account/*` need a decision, because the function code is not in the configuration. Each can be rebuilt as Next.js middleware. The static, image and API paths stay proxied. |
+| 3. Tier 2 plus no one-to-one equivalent | Origin Shield, failover to an S3 snapshot, signed downloads from a private bucket with a Lambda@Edge watermark (it stamps each PDF on the origin request), a WAF ACL. | Five paths need a decision. The tool says what a rewrite cannot carry over: failover, Origin Shield, the signature check, the watermark. |
+
+The paths, security headers, cohort cache key and the kinds of edge logic follow the author's own Northwind storefront lab (a Next.js app on a Linode VM). The configurations themselves are invented: account id `111122223333`, `.example` hostnames, a made-up Lambda function URL in tier 1, a placeholder certificate and key group. Tier 1 has the same configuration as a distribution the author runs in a sandbox account, apart from its hostname and policy ids. The bundled tiers need no AWS account or credentials.
 
 ## How it works
 
@@ -46,7 +60,7 @@ The principle: **rules narrow, the model picks, a human confirms, code builds.**
 
 The pipeline, in order:
 
-1. **Normalize.** Parse the CloudFront configuration, classify each origin (S3 with or without access control, S3 website endpoint, load balancer, API Gateway, Lambda function URL, VPC origin, or other) and read the cache policies. Custom origin header values are never read, because they are usually shared secrets.
+1. **Normalize.** Parse the CloudFront configuration, classify each origin (S3 with or without access control, S3 website endpoint, load balancer, API Gateway, Lambda function URL, VPC origin, or other) and read the cache policies, origin groups (failover) and Origin Shield settings. A response headers policy becomes plain headers only when its contents come with the configuration, as they do in the Northwind examples. Otherwise the tool says the policy was not read. Custom origin header values are never read, because they are usually shared secrets.
 2. **Rules.** For each behavior, compute the facts, the default treatment, the set of treatments that are allowed, and the menu of options.
 3. **Model picks (optional).** The AI SDK asks a model, through AI Gateway, to pick one allowed treatment for each row that is not locked or reused.
 4. **Validate.** Every pick is checked against the row. Invalid picks get one repair attempt; after that the row falls back to the rules default.
@@ -54,7 +68,7 @@ The pipeline, in order:
 6. **Generate.** Plain code builds `vercel.json`, the firewall rules, caching notes, to-dos and the rollout.
 7. **Invariants.** Ten checks run on the result: coverage, allowed set, grounding, capability ids, constraints, TTLs, origins, schema, diff discipline and secrets.
 
-What the model sees: a summary of each behavior (path pattern, origin id and kind, region, origin path, protocol, TTLs, methods, edge function names, custom header names), the user's note, the active constraints and the capability list. It never sees an origin's domain name, a header value or the distribution comment.
+What the model sees: a summary of each behavior (path pattern, origin id and kind, region, origin path, protocol, TTLs, methods, edge function names, Origin Shield region, failover members, response header names, custom header names), the user's note, the active constraints and the capability list. It never sees an origin's domain name, a header value or the distribution comment.
 
 What the model may do: choose one treatment from the row's `allowed` list. It may always choose `decide`. It may choose another non-default treatment only by copying a verbatim snippet (at least 12 characters) of the user's note. It cites capability ids from a fixed list. A quote shows the model did not invent the user's words; it does not show the inference is right, which is why a person confirms.
 
@@ -83,8 +97,8 @@ Not used, and why:
 
 ## Safety
 
-- **Read-only AWS.** The role has two actions, `GetDistribution` on named distributions and `GetCachePolicy`. Distribution ids come from an allowlist of at most five and are validated before they reach the SDK. AWS error text is never sent to the browser, because it can contain account ids and ARNs. See `AWS_SETUP.md`.
-- **The configuration is treated as hostile text.** Control characters are stripped, strings are capped, and everything is wrapped as untrusted data in the prompt. A bundled example contains prompt-injection text to test that.
+- **Read-only AWS.** The role has three actions: `GetDistribution` on named distributions, `GetCachePolicy` and `GetResponseHeadersPolicy`. Distribution ids come from an allowlist of at most five and are validated before they reach the SDK. AWS error text is never sent to the browser, because it can contain account ids and ARNs. See `AWS_SETUP.md`.
+- **The configuration is treated as hostile text.** Control characters are stripped, strings are capped, and everything is wrapped as untrusted data in the prompt. A test fixture contains prompt-injection text to check that; it runs in the tests and the evals but is not offered in the app.
 - **The model is boxed in** by the allowed set, the quote rule, capability-id checks and length limits. A refusal or an invalid answer becomes the rules default for that row, not an error.
 - **The output is checked.** The generated `vercel.json` must match a strict schema of the three constructs the tool emits. No secret-shaped string may appear in the output.
 - **A public demo costs money.** `DEPLOY.md` covers the rate limit, an AI Gateway budget (a soft cap) and the `DEMO_MODEL_ENABLED=false` switch.
@@ -126,10 +140,10 @@ src/lib/api/         request handling, testable without a server
 src/lib/vercel/      the sourced capability matrix: the only platform claims the tool may cite
 src/lib/evals/       scoring
 src/lib/submission/  the pre-submission scanner
-data/scenarios/      five synthetic distributions with context notes
+data/scenarios/      the three Northwind tiers and the prompt-injection fixture, with context notes
 data/keys/           hand-written answer keys for the evals
 data/evals/          committed eval reports
-aws/                 example sandbox distribution, read policy, trust policy
+aws/                 read and trust policies; aws/northwind/ holds what the sandbox script uploads
 scripts/             evals runner, submission check
 tests/               vitest
 ```
@@ -139,7 +153,7 @@ tests/               vitest
 | File | What it is |
 | --- | --- |
 | `DEPLOY.md` | From a pushed repo to a production URL, and how to keep it cheap and safe. |
-| `AWS_SETUP.md` | The sandbox AWS account: OIDC provider, read-only role, sample distribution. |
+| `AWS_SETUP.md` | The sandbox AWS account: the three Northwind tiers as real distributions, OIDC provider, read-only role. |
 | `DECISIONS.md` | Why it is built this way, and what each choice costs. |
 | `VERIFICATION_LOG.md` | What was checked, how, and what was not. |
 | `SUBMISSION_CHECKLIST.md` | The steps between this repository and a submission. |
@@ -149,7 +163,7 @@ tests/               vitest
 
 Checked in the build environment: types, lint, the test suite, the production build, every page and interaction in a real browser against the production build, a mutation check that the tests catch broken safety rules, and the rules-only evals. Details are in `VERIFICATION_LOG.md`.
 
-Not checked: the real model path (the build environment had no model credentials, so only mock models were used), live AWS reads and OIDC, any Vercel deployment, and the sample distribution against AWS. The log lists these, and the page at `/evals` says "Not run" for the model until `npm run evals -- --model` has been run.
+Not checked: the real model path (the build environment had no model credentials, so only mock models were used), live AWS reads and OIDC, any Vercel deployment, and the Northwind sandbox script against AWS. The log lists these, and the page at `/evals` says "Not run" for the model until `npm run evals -- --model` has been run.
 
 ## How this was built
 

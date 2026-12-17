@@ -1,0 +1,14 @@
+{
+  "Name": "nw-html-5m",
+  "Comment": "Northwind tier 1 pages: five minutes, no headers or cookies in the key (synthetic demo data)",
+  "MinTTL": 0,
+  "DefaultTTL": 300,
+  "MaxTTL": 86400,
+  "ParametersInCacheKeyAndForwardedToOrigin": {
+    "EnableAcceptEncodingGzip": true,
+    "EnableAcceptEncodingBrotli": true,
+    "HeadersConfig": { "HeaderBehavior": "none" },
+    "CookiesConfig": { "CookieBehavior": "none" },
+    "QueryStringsConfig": { "QueryStringBehavior": "all" }
+  }
+}

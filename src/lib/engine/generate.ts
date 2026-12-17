@@ -31,6 +31,13 @@ import type {
 const SCHEMA_URL = "https://openapi.vercel.sh/vercel.json";
 const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/;
 const PLACEHOLDER_HOST = "replace-with-distribution-id.cloudfront.net";
+const CLOUDFRONT_NAME = /^[a-z0-9]{1,64}\.cloudfront\.net$/;
+
+/** The distribution's own cloudfront.net name for the plan's sentences. Any other value read from the input is not quoted. */
+function cloudfrontName(dist: Distribution, fallback: string): string {
+  const name = dist.domainName?.toLowerCase();
+  return name && CLOUDFRONT_NAME.test(name) ? name : fallback;
+}
 
 interface RewriteEntry {
   source: string;
@@ -171,20 +178,40 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
   const ttl: TtlItem[] = [];
   const todos: string[] = [];
   const notes: string[] = [];
-  const risks: string[] = [];
+  /** One entry per distinct sentence, with every path it applies to. */
+  const riskEntries: { patterns: string[]; text: string }[] = [];
   const controls: ControlItem[] = [];
   const counts: Record<Treatment, number> = { moves: 0, proxied: 0, stays: 0, decide: 0 };
   const referenced = new Set<string>();
+  let catchAllHeaders = false;
   const proxiedByOrigin = new Map<string, TranslatedPattern[]>();
   const hostnames = new Set<string>();
   const regions: string[] = [];
   const base = baseDomain(dist.aliases);
-  if (!base) todos.push("No usable alias in the config, so example.com is used as a placeholder base domain for any dedicated hostnames. Replace it.");
   const domain = base ?? "example.com";
 
   const addRisk = (row: Row, text: string) => {
-    const line = `[${row.pattern}] ${text}`;
-    if (!risks.includes(line)) risks.push(line);
+    // A verdict carries a shortened copy of a row's risk; the two count as the same sentence.
+    const same = riskEntries.find((e) => e.text.startsWith(text) || text.startsWith(e.text));
+    if (!same) {
+      riskEntries.push({ patterns: [row.pattern], text });
+      return;
+    }
+    if (text.length > same.text.length) same.text = text;
+    if (!same.patterns.includes(row.pattern)) same.patterns.push(row.pattern);
+  };
+
+  /** One vercel.json `headers` entry per source; a second rule for the same path adds to it. */
+  const addHeaders = (source: string, list: { key: string; value: string }[]) => {
+    if (!list.length) return;
+    const entry = headers.find((h) => h.source === source);
+    if (!entry) {
+      headers.push({ source, headers: list.map((h) => ({ ...h })) });
+      return;
+    }
+    for (const h of list) {
+      if (!entry.headers.some((x) => x.key.toLowerCase() === h.key.toLowerCase())) entry.headers.push({ ...h });
+    }
   };
 
   for (const row of rows) {
@@ -225,7 +252,18 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
         }
         const tt = ttlFor(b);
         ttl.push({ rowId: row.id, pattern: row.pattern, note: tt.note, flagged: tt.flagged });
-        if (tt.header) headers.push({ source: t.source, headers: [tt.header] });
+        if (tt.header) addHeaders(t.source, [tt.header]);
+        const rh = b.responseHeaders;
+        if (rh) {
+          if (rh.headers && rh.headers.length) addHeaders(t.source, rh.headers);
+          else if (!rh.headers) {
+            todos.push(
+              `[${row.pattern}] A response headers policy (${rh.policyId}) is attached, but its contents were not read, so no headers were carried over. Copy its headers into vercel.json by hand.`,
+            );
+          }
+          for (const u of rh.untranslated) todos.push(`[${row.pattern}] Response headers policy: ${u}.`);
+          if (t.kind === "catch-all" && rh.headers?.length) catchAllHeaders = true;
+        }
         proxiedByOrigin.set(origin.id, [...(proxiedByOrigin.get(origin.id) ?? []), t]);
         if (origin.path) {
           addRisk(row, `CloudFront added OriginPath "${origin.path}" to origin requests; the rewrite keeps it in the destination.`);
@@ -236,6 +274,7 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
 
       case "stays": {
         referenced.add(origin.id);
+        for (const m of b.failover?.members ?? []) referenced.add(m);
         const label = hostLabel(row);
         const hostname = option === "dedicated-hostname" || option === "keep-in-aws" ? `${label}.${domain}` : undefined;
         stays.push({
@@ -265,6 +304,12 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
 
       case "moves": {
         moves.push({ rowId: row.id, pattern: row.pattern, origin: origin.domain, work: workFor(origin.kind, option) });
+        if (b.responseHeaders) {
+          const names = b.responseHeaders.headers?.map((h) => h.key).join(", ");
+          todos.push(
+            `[${row.pattern}] CloudFront adds response headers here through a policy${names ? ` (${names})` : " whose contents were not read"}. Set the same headers in the app (next.config headers() or proxy.ts) for what moves.`,
+          );
+        }
         if (option === "recreate-as-firewall-rule") {
           const pathCond =
             t && t.kind === "prefix"
@@ -285,13 +330,14 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
 
       case "decide": {
         referenced.add(origin.id);
+        for (const m of b.failover?.members ?? []) referenced.add(m);
         decisions.push({
           rowId: row.id,
           pattern: row.pattern,
           suggested: v.option ?? row.suggestedOption,
           options: row.options,
         });
-        for (const r of row.risks.slice(0, 2)) addRisk(row, r);
+        for (const r of row.risks.slice(0, 5)) addRisk(row, r);
         break;
       }
     }
@@ -381,6 +427,15 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
   for (const h of hostnames) {
     todos.push(`Create ${h} (CNAME to the CloudFront distribution), add it as an alternate domain name, and cover it with an ACM certificate in us-east-1.`);
   }
+  // Only a dedicated hostname uses the base domain, so the placeholder is worth a to-do only when one was made.
+  if (!base && hostnames.size) {
+    todos.unshift("No usable alias in the config, so example.com is used as a placeholder base domain for the dedicated hostnames. Replace it.");
+  }
+  if (!dist.aliases.length) {
+    todos.push(
+      `The distribution has no alternate domain name, so visitors use ${cloudfrontName(dist, "its cloudfront.net name")}, which only CloudFront can answer. Add the domain the site will use to the Vercel project; the old address keeps reaching CloudFront until the distribution is disabled.`,
+    );
+  }
 
   // General notes.
   if (rewrites.length) {
@@ -388,6 +443,11 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
       "Rewrites are matched in order and the first match wins, so they follow CloudFront's precedence with the catch-all last.",
       "Per the vercel.json docs, rewrites check the filesystem first: a path that exists in the Vercel project is served from the project even if a rewrite also matches. Keep migrated paths unique.",
       "Vercel forwards visitor-identifying headers (x-forwarded-for, x-real-ip, x-forwarded-host, x-forwarded-proto) to the origin. Make each origin trust them only from Vercel.",
+    );
+  }
+  if (catchAllHeaders) {
+    notes.push(
+      'The `headers` entry for the catch-all source matches every path, including paths that other CloudFront behaviors served (for example /api/* or static assets), so check that every header is harmless there.',
     );
   }
   if (rewrites.length) {
@@ -404,11 +464,19 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
   }
 
   const retiredOrigins = dist.origins.filter((o) => !referenced.has(o.id)).map((o) => o.id);
+  const risks = riskEntries.map((e) => `[${e.patterns.join(", ")}] ${e.text}`);
+
+  // vercel.json applies every matching `headers` entry. An entry whose headers are all in the catch-all
+  // entry already (same key, same value) changes nothing, so it is left out.
+  const catchAll = headers.find((h) => h.source === "/:path*");
+  const coveredBy = (e: HeaderEntry, c: HeaderEntry) =>
+    e.headers.every((h) => c.headers.some((x) => x.key.toLowerCase() === h.key.toLowerCase() && x.value === h.value));
+  const headerEntries = catchAll ? headers.filter((h) => h === catchAll || !coveredBy(h, catchAll)) : headers;
 
   const json: Record<string, unknown> = { $schema: SCHEMA_URL };
   if (rewrites.length) json.rewrites = rewrites;
   if (redirects.length) json.redirects = redirects;
-  if (headers.length) json.headers = headers;
+  if (headerEntries.length) json.headers = headerEntries;
 
   const rollout = buildRollout({
     dist,
@@ -493,11 +561,20 @@ function buildRollout(a: {
       capabilityIds: ["migration.incremental"],
     });
   }
-  steps.push({
-    title: "Lower DNS TTL, then cut over one hostname",
-    detail: `Lower the record TTL a day or two ahead. Move ${a.dist.aliases[0] ?? "one hostname"} first. Rollback is pointing the record back at CloudFront, which stays untouched.`,
-    capabilityIds: ["aws.migration-guide", "migration.incremental"],
-  });
+  if (a.dist.aliases.length) {
+    steps.push({
+      title: "Lower DNS TTL, then cut over one hostname",
+      detail: `Lower the record TTL a day or two ahead. Move ${a.dist.aliases[0]} first. Rollback is pointing the record back at CloudFront, which stays untouched.`,
+      capabilityIds: ["aws.migration-guide", "migration.incremental"],
+    });
+  } else {
+    // A cloudfront.net name belongs to AWS: no DNS change can send its visitors to Vercel.
+    steps.push({
+      title: "Move visitors to the new address",
+      detail: `There is no DNS record to cut over: visitors use ${cloudfrontName(a.dist, "the distribution's cloudfront.net name")}, which only CloudFront can answer. Publish the domain on the Vercel project in place of the old address. To keep old links working, a CloudFront Function on the distribution can redirect them to the new domain. Rollback is publishing the old address again; the distribution stays untouched.`,
+      capabilityIds: ["aws.migration-guide", "migration.incremental"],
+    });
+  }
   steps.push({
     title: "Watch, then retire",
     detail: `Compare error rates and latency for a few days. Then retire what no longer serves traffic${a.retired.length ? ` (origins: ${a.retired.join(", ")})` : ""}. Keep the WAF ACL on any hostname still served by CloudFront.`,

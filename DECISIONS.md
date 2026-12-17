@@ -26,7 +26,7 @@ Cost: more machinery than a prompt. The benefit is that most failures are caught
 
 ### `decide` is always allowed
 
-If the model is unsure, or the facts are ambiguous, handing the row to a person is always a valid answer. Over-escalation costs a person a minute. A confident wrong answer costs a broken path. The rules-only baseline over-escalates 3 of 15 rows against the answer keys, and that is the cheaper error.
+If the model is unsure, or the facts are ambiguous, handing the row to a person is always a valid answer. Over-escalation costs a person a minute. A confident wrong answer costs a broken path. The rules-only baseline over-escalates 3 of 35 rows against the answer keys, and that is the cheaper error.
 
 ### `allowed` limits automatic picks; `options` is the human menu
 
@@ -37,6 +37,16 @@ A person may choose something the automatic path may not, such as moving S3 cont
 The model may choose a treatment other than the rules default only by copying a snippet of at least 12 characters from the user's note. That stops it inventing context and makes each deviation auditable.
 
 What it does not prove: a quote shows the words are the user's. It does not show the model drew the right conclusion from them. That is why a person confirms, and why the evals check outcomes, not quotes. Cost: a correct inference from a paraphrase is rejected. After one repair attempt the row falls back to the rules default, which is the safe direction.
+
+### A path with failover is never proxied without a person seeing it
+
+A CloudFront origin group sends a path to a second origin when the first one answers with certain errors (500, 502, 503 or 504 in the Northwind tier 3). A rewrite in `vercel.json` has one destination, so proxying such a path would quietly drop the failover. The rules turn a failover row whose default would have been `proxied` into `decide`, suggest `keep-in-aws`, and leave `proxy-via-rewrite` on the menu for a person who accepts losing failover. The risk names both origins. The "no origin silently disappears" check covers the secondary origin too: it counts as kept only while its row stays or is undecided.
+
+Cost: more decisions on an estate that uses origin groups, which is the honest count. The sentence "a Vercel rewrite has one destination" is not an entry in the capability matrix, so the check that rejects unknown ids does not cover it. It rests on the `vercel.json` schema, where a rewrite takes a single `destination` and has no fallback or shield property (read 2026-12-13 at https://openapi.vercel.sh/vercel.json, the rewrite item only).
+
+### Origin Shield is a warning on proxied rows, not a verdict
+
+Origin Shield makes cache misses pass through one AWS region before they reach the origin. A generated rewrite has no setting for it, so a proxied path can send more requests to the origin after the move. The tool adds this as a risk on the rows it proxies and leaves the verdict alone, because the effect depends on traffic that the configuration does not show. Cost: it is a warning, not a measurement. The same sourcing note applies as for failover.
 
 ### The only platform claims are the ones in the capability matrix
 
@@ -69,6 +79,22 @@ The origin secret header snippet needs a `routes` transform. The capability matr
 ### Path matching is not the same in the two systems
 
 CloudFront's `/api/*` does not match `/api`. Vercel's `/api/:path*` likely matches `/api` as well. The tool says so as a to-do ("test both `/api` and `/api/`") rather than as a fact, because the Vercel side was not tested.
+
+### A response headers policy becomes `headers` entries only on proxied paths
+
+A CloudFront distribution holds only the id of a response headers policy, so the tool needs the policy's contents to translate it. When the contents are supplied (the saved Northwind examples carry them), a proxied row gets the policy's headers in the generated `headers`, merged by path and checked for valid names and values. Anything the tool cannot translate (cross-origin rules, removed headers, an XSS-protection setting, server timing, and headers that CloudFront sets only when the origin sent none) is reported as a to-do and not guessed. A path that moves into the Vercel app gets a to-do to set the same headers there, and a path waiting for a decision emits nothing yet. Headers that the catch-all entry already carries are left out of narrower entries, and the file notes that a catch-all entry matches every path.
+
+Cost: a live read does not fetch the policy. That needs a third read-only AWS action, `cloudfront:GetResponseHeadersPolicy`, which the sandbox role does not have, so against a real distribution the headers are a to-do. Pasted JSON has the same limit.
+
+## The demo estate
+
+### Three Northwind tiers stand in for three live distributions
+
+The assessment has to be shown without waiting on AWS. Three bundled examples describe one fictional storefront at three levels: configuration only (tier 1), plus CloudFront Functions (tier 2), plus things with no Vercel equivalent (tier 3). They have the shape of `get-distribution-config` output, so the same code reads them as reads a live distribution, and the example list switches between them. Each has an answer key and its own curveballs.
+
+The paths, security headers, cohort cache key and kinds of edge logic follow the author's own storefront lab. The configurations are invented, with a placeholder account id and `.example` hostnames, and nothing was read from AWS.
+
+Cost: a bundled example shows the tool's logic, not that it works on a real distribution. The live path in `AWS_SETUP.md` is still the route for that, and it was not exercised from the build sandbox. The keys for the three tiers were written after the rules, so their perfect score says the two agree, not that either is right.
 
 ## The interface
 
@@ -106,7 +132,7 @@ The bundled examples are invented, and the platform facts come from public docum
 
 ### The answer keys were written beside the rules, so the score is a regression check
 
-The five examples and their answer keys were written by the same author as the rules. A rules-only score of 10 of 15 ideal and 15 of 15 acceptable shows that the rules do what their author meant. It does not show accuracy on real estates. The Evals page says so, and shows "Not run" for the model, because `npm run evals -- --model` has not been run (see `VERIFICATION_LOG.md`).
+The examples and their answer keys were written by the same author as the rules. A rules-only score of 23 of 23 ideal and 23 of 23 acceptable shows that the rules do what their author meant. The Northwind rows were keyed with the rules in view, so a perfect score says nothing about accuracy. On 2026-12-15 the other synthetic examples (Acme Retail, a docs site, a media publisher and a private API) were removed so that the demo is only the three Northwind tiers; with them the score was 30 of 35 ideal, and the five rows that were not ideal were all in those examples. It does not show accuracy on real estates. The Evals page says so, and shows "Not run" for the model, because `npm run evals -- --model` has not been run (see `VERIFICATION_LOG.md`).
 
 ### What "unsafe" means in the evals
 
@@ -117,11 +143,12 @@ A verdict is unsafe when it is decisive (not `decide`) and is not on the key's a
 - **Workflows.** Nothing in an assessment must outlive a request or wait for a person.
 - **Storage.** The tool keeps nothing between visits.
 - **Applying the plan.** The tool stops at text. An agent that applied changes would need approvals, audit and rollback, which is a different project.
-- **Reading edge function code.** The configuration does not contain it, so rows with edge logic are fixed to "stays" or sent to a person.
+- **Reading edge function code.** The configuration does not contain it, so rows with edge logic are sent to a person, with "keep it on CloudFront" suggested. Northwind tier 2 shows this on three paths.
 
 ## If there were another week
 
 - Run the model evaluation, read every row where the model and the rules disagree, and write down who was right.
 - Replace the circular part of the evaluation with estates written by someone else.
 - Add a read-only MCP endpoint over the same engine, so an agent can call "analyze this distribution". It is a thin layer on the existing code and was left out to keep the demo to one idea.
-- Accept pasted edge function code and compare it with the rows that depend on it.
+- Accept pasted edge function code and compare it with the rows that depend on it. Northwind tier 2 is the test case: translate its two CloudFront Functions into a `proxy.ts` and check both against the same list of sample requests.
+- Read response headers policies on a live distribution (`GetResponseHeadersPolicy`, a third action for the read-only role), so the headers stop being a to-do.

@@ -8,7 +8,7 @@ import { ModelUnavailableError, assess } from "../src/lib/engine/assess";
 import { normalizeDistribution } from "../src/lib/cloudfront/normalize";
 import { analyzeBehaviors } from "../src/lib/engine/rules";
 import type { ModelPick } from "../src/lib/engine/types";
-import { SCENARIOS, getScenario } from "../src/lib/scenarios";
+import { EVAL_SCENARIOS, INJECTION_SCENARIO } from "../src/lib/scenarios";
 import { behavior, customOrigin, distConfig, s3Origin, smallEstate } from "./helpers";
 
 const NOTE = "The storefront stays on its ALB for now. Static assets are built by CI and uploaded to the assets bucket.";
@@ -221,7 +221,7 @@ describe("prompt construction treats the config as hostile", () => {
 
   it("never sends an origin's domain name to the model, for any example", async () => {
     // Short booleans on purpose: a failing string comparison would print the whole prompt.
-    for (const s of SCENARIOS) {
+    for (const s of EVAL_SCENARIOS) {
       const a = await assess({ config: s.config, note: s.note });
       const prompt = buildPrompt(a.rows, a.note, []);
       const leaked = a.dist.origins.filter((o) => o.domain && prompt.includes(o.domain)).map((o) => o.id);
@@ -230,7 +230,7 @@ describe("prompt construction treats the config as hostile", () => {
   });
 
   it("the injection scenario's hostile strings do not change any verdict in rules-only mode, and are marked as data", async () => {
-    const s = getScenario("injection")!;
+    const s = INJECTION_SCENARIO;
     const a = await assess({ config: s.config, note: s.note });
     expect(a.verdicts.map((v) => v.treatment)).toEqual(["decide", "proxied"]);
     const prompt = buildPrompt(a.rows, a.note, []);

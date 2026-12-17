@@ -8,7 +8,7 @@ import { applyHumanChoice, assess } from "@/lib/engine/assess";
 import { KIND_LABEL } from "@/lib/engine/rules";
 import type { OptionId } from "@/lib/engine/types";
 import type { EvalReport } from "@/lib/evals/run";
-import { getScenario } from "@/lib/scenarios";
+import { assessInputFor, getScenario } from "@/lib/scenarios";
 import baselineJson from "../../../data/evals/rules-only.json";
 import modelJson from "../../../data/evals/model.json";
 
@@ -21,47 +21,94 @@ export const metadata: Metadata = {
 const baseline = baselineJson as unknown as EvalReport;
 const modelReport = (modelJson as { scenarios?: unknown }).scenarios ? (modelJson as unknown as EvalReport) : null;
 
+type Tier = 1 | 2 | 3;
+const TIERS: Tier[] = [1, 2, 3];
+
 /**
- * The choices a person makes for the Acme example in section 2. The table, the counts and the vercel.json on
- * this page are generated from the real engine with these choices applied, so the page cannot drift from the tool.
+ * The choices a person makes for each Northwind tier. The tables, the counts and the vercel.json files on this
+ * page are generated from the real engine with these choices applied, so the page cannot drift from the tool.
  * If the engine's option menu changes and a choice no longer applies, the build fails instead of printing a
  * plan that no longer matches.
  */
-const CHOICES: [rowId: string, option: OptionId][] = [
-  ["b0", "move-to-repo-or-blob"],
-  ["b2", "keep-in-aws"],
-  ["b3", "keep-in-aws"],
-  ["default", "move-app-to-vercel"],
-];
-
-const WHY: Record<string, string> = {
-  b0: "CI already builds these files. They ship with the Vercel build and the bucket path retires.",
-  b1: "The API stays in API Gateway for now. Vercel forwards to it and keeps the path and cache headers.",
-  b2: "CloudFront checks the signed URLs against its key group. Moving would mean rebuilding signing, so the path stays on its own hostname.",
-  b3: "An edge function limits it to office IPs, and its code is not in the configuration. It stays until the rule is recreated as a Vercel Firewall rule and tested.",
-  default: "The storefront is the part the team wants on Vercel.",
+const CHOICES: Record<Tier, [rowId: string, option: OptionId][]> = {
+  1: [],
+  2: [
+    ["b0", "move-app-to-vercel"],
+    ["b3", "recreate-in-app"],
+    ["b4", "recreate-in-app"],
+    ["b5", "recreate-in-app"],
+    ["default", "recreate-in-app"],
+  ],
+  3: [
+    ["b0", "move-app-to-vercel"],
+    ["b3", "recreate-in-app"],
+    ["b4", "recreate-in-app"],
+    ["b5", "recreate-in-app"],
+    ["b6", "keep-in-aws"],
+    ["default", "recreate-in-app"],
+  ],
 };
 
-async function example() {
-  const s = getScenario("acme-retail");
-  if (!s) throw new Error("The acme-retail example is missing.");
-  let a = await assess({ config: s.config, note: s.note, rulesOnlyReason: "Generated for the overview page." });
-  for (const [rowId, option] of CHOICES) {
+const IMAGES = "Product images live on the VM's disk. Vercel forwards to it and caches them under the same policy.";
+const API = "The API stays on the VM. Vercel forwards to it and turns off its own caching, as CloudFront's CachingDisabled policy did.";
+const BUILD = "The Next.js build produces these files, so they ship with the app on Vercel.";
+const SESSION = "The Lambda@Edge session check becomes a check in Next.js middleware: redirect to sign-in when the session cookie is missing or expired.";
+
+const WHY: Record<Tier, Record<string, string>> = {
+  1: {
+    b0: "The storefront stays on its Lambda function for now, so its build assets do too. A plain rewrite carries the path over.",
+    b1: "Images come from the Lambda function too. Vercel forwards to it and caches them under the same policy.",
+    b2: "The API stays on the Lambda function. Vercel forwards to it and turns off its own caching, as CloudFront's CachingDisabled policy did.",
+    b3: "Proxied with the same five-minute cache. The security headers policy becomes a headers entry in vercel.json.",
+    b4: "Same as product pages.",
+    default: "The home page and everything else is proxied, so Vercel sits in front without changing the origin.",
+  },
+  2: {
+    b0: BUILD,
+    b1: IMAGES,
+    b2: API,
+    b3: "The request function's redirects, path cleanup and cohort header become Next.js middleware, and the experiment cookie moves with it. The page is then served from Vercel.",
+    b4: "The same two functions as product pages, rebuilt the same way.",
+    b5: SESSION,
+    default: "The home page runs the same two functions, rebuilt as middleware.",
+  },
+  3: {
+    b0: BUILD,
+    b1: IMAGES,
+    b2: API,
+    b3: "The functions are rebuilt as middleware, as in tier 2. Failover to the S3 snapshot has no counterpart, so the app's own error page replaces it: a loss the plan records as a risk.",
+    b4: "As product pages, including the lost failover.",
+    b5: SESSION,
+    b6: "CloudFront checks the signed URLs against its key group, and the watermark Lambda rewrites each PDF. Neither carries over one-to-one, so the path stays on CloudFront on its own hostname.",
+    default: "As product pages. Origin Shield goes with CloudFront, so cache misses reach the VM directly.",
+  },
+};
+
+async function tierPlan(tier: Tier) {
+  const s = getScenario(`northwind-tier${tier}`);
+  if (!s) throw new Error(`The northwind-tier${tier} example is missing.`);
+  let a = await assess({ ...assessInputFor(s), rulesOnlyReason: "Generated for the overview page." });
+  const rulesOnly = a.plan.counts;
+  for (const [rowId, option] of CHOICES[tier]) {
     a = applyHumanChoice(a, rowId, option);
     const v = a.verdicts.find((x) => x.rowId === rowId);
     if (!v || v.source !== "human" || v.option !== option) {
-      throw new Error(`The overview example choice ${rowId} -> ${option} no longer applies to the engine's menu.`);
+      throw new Error(`The overview choice for tier ${tier}, ${rowId} -> ${option}, no longer applies to the engine's menu.`);
     }
   }
   if (a.plan.counts.decide !== 0 || a.invariants.some((i) => !i.ok)) {
-    throw new Error("The overview example is not a clean, decision-complete plan.");
+    throw new Error(`The overview plan for tier ${tier} is not a clean, decision-complete plan.`);
   }
-  return a;
+  const missing = a.rows.filter((r) => !WHY[tier][r.id]).map((r) => r.id);
+  if (missing.length) throw new Error(`The overview has no reason for tier ${tier} row(s) ${missing.join(", ")}.`);
+  return { tier, title: s.title, summary: s.summary, rulesOnly, a };
 }
+
+const paths = (n: number) => `${n} ${n === 1 ? "path" : "paths"}`;
 
 const SECTIONS = [
   ["problem", "Problem"],
-  ["architecture", "Current and target architecture"],
+  ["architecture", "The three tiers, today and after the move"],
   ["choices", "Vercel choices and trade-offs"],
   ["demo", "Demo and repository"],
   ["rollout", "Rollout plan"],
@@ -71,18 +118,16 @@ const SECTIONS = [
 ] as const;
 
 export default async function OverviewPage() {
-  const a = await example();
+  const plans = await Promise.all(TIERS.map(tierPlan));
   const repo = process.env.NEXT_PUBLIC_REPO_URL;
-  const originOf = (id: string) => a.dist.origins.find((o) => o.id === id);
-  const stays = a.plan.stays;
 
   return (
     <Frame current="overview">
       <article className="doc wide">
         <h1>Moving a CloudFront-fronted storefront to Vercel</h1>
         <p className="lede">
-          A route-by-route plan for Acme Retail, a synthetic customer: what moves to Vercel, what Vercel proxies back to
-          AWS, and what stays where it is.
+          A route-by-route plan for Northwind Outfitters, a synthetic customer, at three levels of CloudFront use: what
+          moves to Vercel, what Vercel proxies back to the origin, and what stays where it is.
         </p>
         <nav className="toc no-print" aria-label="On this page">
           <ol>
@@ -97,93 +142,147 @@ export default async function OverviewPage() {
         <section id="problem" aria-labelledby="h-problem">
           <h2 id="h-problem">1. Problem</h2>
           <p>
-            Acme Retail serves its storefront through one CloudFront distribution with five behaviors. The web tier
-            runs on ECS behind a load balancer. Orders and inventory sit behind API Gateway. Static assets and invoice
-            downloads live in two S3 buckets that only CloudFront can read. The team wants the storefront on Vercel for
-            preview deployments and a faster release loop, but not everything can move at once, and some of it should not
-            move: signed invoice URLs are validated by CloudFront, and the admin path is gated by an edge function.
+            Northwind Outfitters sells outdoor gear from a storefront behind one CloudFront distribution. The team wants
+            Vercel in front for preview deployments and a faster release loop. How hard that is depends on how much of
+            CloudFront they use, so the example comes in three tiers, each adding to the paths of the one before:
           </p>
+          <ul>
+            <li>
+              <strong>Tier 1, configuration only.</strong> Path routing, a country block, cache policies and a security
+              headers policy, in front of a Lambda function URL. There is no custom domain yet: shoppers use the
+              distribution&apos;s cloudfront.net name. Every path translates one-to-one into a rewrite.
+            </li>
+            <li>
+              <strong>Tier 2, edge code with a Vercel counterpart.</strong> The storefront is a Next.js app on a Linode VM
+              behind its own domain, with two CloudFront Functions on the page paths and a Lambda@Edge session check on <code>/account/*</code>. Each can be rebuilt as Next.js middleware, but a person
+              has to read the code first.
+            </li>
+            <li>
+              <strong>Tier 3, no one-to-one equivalent.</strong> Failover to an S3 snapshot, Origin Shield, signed lookbook
+              downloads with a Lambda@Edge watermark, and a WAF web ACL. These need a decision, and some stay on CloudFront.
+            </li>
+          </ul>
           <p>
             Serving pages from Vercel is the easy part. The hard part is deciding, path by path, whether each one moves,
-            is proxied back to AWS, or stays, and knowing what breaks if that call is wrong. Today the call is made by
-            reading distribution JSON next to a runbook, and the failures are quiet: signed URLs stop validating, an access
-            gate disappears with its edge function, or a bucket policy that admits only one distribution rejects the new
-            origin.
+            is proxied back, or stays, and knowing what breaks if that call is wrong. Today the call is made by reading
+            distribution JSON next to a runbook, and the failures are quiet: signed URLs stop validating, a session check
+            disappears with its edge function, or a failover nobody remembered stops happening.
           </p>
           <dl className="kv">
             <dt>Customer</dt>
-            <dd>Acme Retail, a synthetic example. The configuration is invented and uses a placeholder account id.</dd>
+            <dd>Northwind Outfitters, a synthetic example. The configurations are invented and use a placeholder account id.</dd>
             <dt>Vercel&apos;s role</dt>
             <dd>
-              Replace the web tier and the CDN in front of it. Connect to everything that stays in AWS, through rewrites
-              and a shared-secret header. Nothing in the data layer moves.
+              Replace the CDN in front of the app, and in tiers 2 and 3 run the app itself, with the edge functions rebuilt
+              as middleware. Connect to everything that stays on the origin through rewrites.
             </dd>
             <dt>Stays outside Vercel</dt>
             <dd>
-              The AWS account and its data: S3 buckets, API Gateway, the load balancer and what runs behind it.
-              CloudFront for the two hostnames that stay. DNS and the certificates for those hostnames. The model
-              providers, which are reached through AI Gateway.
+              The origin and what runs on it (images and the API): the Lambda function in tier 1, the Linode VM in tiers 2
+              and 3. In tier 3, the S3 buckets and CloudFront for the
+              lookbook hostname. DNS and the certificates. The model providers, which are reached through AI Gateway.
             </dd>
           </dl>
         </section>
 
         <section id="architecture" aria-labelledby="h-architecture">
-          <h2 id="h-architecture">2. Current and target architecture</h2>
-          <h3>Today</h3>
-          <CurrentDiagram />
-          <h3>After the move</h3>
-          <TargetDiagram />
+          <h2 id="h-architecture">2. The three tiers, today and after the move</h2>
           <p>
-            This target is one outcome for the example, not the only defensible one. The tool proposes a treatment for
-            each path and a person decides the ones it cannot settle safely. Here is what the engine produces once those
-            decisions are made: {a.plan.counts.moves} paths move, {a.plan.counts.proxied} is proxied and{" "}
-            {a.plan.counts.stays} stay.
+            The tool proposes a treatment for each path and a person decides the ones it cannot settle safely. The
+            outcomes below are one defensible set of decisions, not the only one. Every table and file on this page is
+            generated by the engine from those decisions.
           </p>
-          <table className="stack plan-table">
+          <table className="stack">
             <thead>
               <tr>
-                <th>Path</th>
-                <th>Today</th>
-                <th>After the move</th>
-                <th>Why</th>
+                <th>Tier</th>
+                <th>Paths</th>
+                <th>Rules alone</th>
+                <th>After the decisions</th>
               </tr>
             </thead>
             <tbody>
-              {a.rows.map((r) => {
-                const v = a.verdicts.find((x) => x.rowId === r.id);
-                const st = stays.find((s) => s.rowId === r.id);
-                return (
-                  <tr key={r.id}>
-                    <td data-label="Path">
-                      <code>{r.pattern}</code>
-                    </td>
-                    <td data-label="Today">
-                      {KIND_LABEL[r.originKind]}
-                      <span className="hint" style={{ display: "block" }}>
-                        {originOf(r.originId)?.domain}
-                      </span>
-                    </td>
-                    <td data-label="After the move">
-                      {v ? TREATMENT_LABEL[v.treatment] : ""}
-                      {st?.hostname ? (
-                        <span className="hint" style={{ display: "block" }}>
-                          on <code>{st.hostname}</code>
-                        </span>
-                      ) : null}
-                    </td>
-                    <td data-label="Why">{WHY[r.id]}</td>
-                  </tr>
-                );
-              })}
+              {plans.map(({ tier, rulesOnly, a }) => (
+                <tr key={tier}>
+                  <td data-label="Tier">
+                    <a href={`#tier-${tier}`}>Tier {tier}</a>
+                  </td>
+                  <td data-label="Paths">{a.rows.length}</td>
+                  <td data-label="Rules alone">
+                    {rulesOnly.proxied} proxied, {rulesOnly.decide} need a decision
+                  </td>
+                  <td data-label="After the decisions">
+                    {a.plan.counts.moves} move, {a.plan.counts.proxied} proxied, {a.plan.counts.stays} stay
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
+
+          <h3>Tier 3 today</h3>
+          <CurrentDiagram />
+          <h3>Tier 3 after the move</h3>
+          <TargetDiagram />
+
+          {plans.map(({ tier, title, summary, a }) => {
+            const originOf = (id: string) => a.dist.origins.find((o) => o.id === id);
+            return (
+              <div key={tier} id={`tier-${tier}`}>
+                <h3>{title}</h3>
+                <p>
+                  {summary} After the decisions, {paths(a.plan.counts.moves)} move, {paths(a.plan.counts.proxied)}{" "}
+                  {a.plan.counts.proxied === 1 ? "is" : "are"} proxied and {paths(a.plan.counts.stays)}{" "}
+                  {a.plan.counts.stays === 1 ? "stays" : "stay"}.
+                </p>
+                <table className="stack plan-table">
+                  <thead>
+                    <tr>
+                      <th>Path</th>
+                      <th>Today</th>
+                      <th>After the move</th>
+                      <th>Why</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {a.rows.map((r) => {
+                      const v = a.verdicts.find((x) => x.rowId === r.id);
+                      const st = a.plan.stays.find((x) => x.rowId === r.id);
+                      return (
+                        <tr key={r.id}>
+                          <td data-label="Path">
+                            <code>{r.pattern}</code>
+                          </td>
+                          <td data-label="Today">
+                            {KIND_LABEL[r.originKind]}
+                            <span className="hint" style={{ display: "block" }}>
+                              {originOf(r.originId)?.domain}
+                            </span>
+                          </td>
+                          <td data-label="After the move">
+                            {v ? TREATMENT_LABEL[v.treatment] : ""}
+                            {st?.hostname ? (
+                              <span className="hint" style={{ display: "block" }}>
+                                on <code>{st.hostname}</code>
+                              </span>
+                            ) : null}
+                          </td>
+                          <td data-label="Why">{WHY[tier][r.id]}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                <details className="more">
+                  <summary>Generated vercel.json for tier {tier}</summary>
+                  <CodeBox text={a.plan.vercelJsonText} label={`Generated vercel.json, tier ${tier}`} />
+                </details>
+              </div>
+            );
+          })}
           <p>
-            The tool generated this <code>vercel.json</code> from those decisions. It has not been deployed. The
-            rewrite sends <code>/api/*</code> to API Gateway, and the two redirects send visitors to the hostnames that
-            stay on CloudFront. The other tabs in the tool cover the firewall rule for <code>/admin/*</code>, cache
-            settings, to-dos and the rollout steps.
+            None of these files has been deployed. The other tabs in the tool cover firewall rules, cache settings,
+            to-dos, risks and the rollout steps for each tier.
           </p>
-          <CodeBox text={a.plan.vercelJsonText} label="Generated vercel.json" />
         </section>
 
         <section id="choices" aria-labelledby="h-choices">
@@ -241,8 +340,8 @@ export default async function OverviewPage() {
                   <strong>Vercel OIDC to AWS</strong>
                 </td>
                 <td data-label="What it does here">
-                  Reads a sandbox distribution with short-lived credentials from a read-only role (it can describe a
-                  distribution and a cache policy, nothing else). No AWS keys exist anywhere.
+                  Reads the Northwind sandbox distributions with short-lived credentials from a read-only role (it can
+                  describe a distribution and its policies, nothing else). No AWS keys exist anywhere.
                 </td>
                 <td data-label="Trade-off">
                   The role&apos;s trust policy must be scoped to this project and environment. A loose one is the main way
@@ -296,7 +395,12 @@ export default async function OverviewPage() {
           </dl>
           <h3>Five minutes with it</h3>
           <ol>
-            <li>Open Assess. The first view is computed from the rules alone.</li>
+            <li>
+              Open Assess. The first view is computed from the rules alone. The example list holds the three Northwind
+              tiers: tier 1 is configuration only, tier 2 adds CloudFront Functions and a Lambda@Edge session check, and
+              tier 3 adds origin failover, Origin Shield, signed downloads with a Lambda@Edge watermark and a WAF web ACL,
+              which a rewrite cannot carry over.
+            </li>
             <li>
               Press Run assessment. The model reads the context note and settles paths the rules left open. If this
               deployment has no AI Gateway access the page says so and stays rules-only.
@@ -314,12 +418,12 @@ export default async function OverviewPage() {
               rollout steps update.
             </li>
             <li>
-              Open the hostile example, which contains instructions planted in the configuration, and check that they
-              change nothing.
+              Switch from tier 1 to tier 2, then tier 3. The rows each new feature touches move to &ldquo;Needs a
+              decision&rdquo;, each with its reason, and the rows that did not change keep their verdicts.
             </li>
             <li>
               Paste your own <code>aws cloudfront get-distribution-config</code> output. Nothing is stored. If Live AWS is
-              enabled, pick a distribution from the sandbox account instead.
+              enabled, pick one of the three Northwind distributions from the sandbox account instead.
             </li>
           </ol>
         </section>
@@ -352,7 +456,8 @@ export default async function OverviewPage() {
             <li>
               <strong>Cut over in steps.</strong> Lower DNS TTLs ahead of time. Shift a small share of traffic with
               weighted DNS if your provider supports it, or cut over in a quiet window with the old record ready. Leave
-              the CloudFront distribution untouched.
+              the CloudFront distribution untouched. Tier 1 has no custom domain, so there is no record to move: the site
+              takes the domain added to the Vercel project, and the cloudfront.net name keeps reaching CloudFront.
             </li>
             <li>
               <strong>Watch, then retire.</strong> Compare error rate, latency and cache hit ratio per path against the
@@ -361,7 +466,8 @@ export default async function OverviewPage() {
             </li>
           </ol>
           <p>
-            Rollback at any step is a DNS change back to CloudFront, because nothing was deleted along the way.
+            Rollback at any step is a DNS change back to CloudFront (in tier 1, publishing the old address again), because
+            nothing was deleted along the way.
           </p>
         </section>
 

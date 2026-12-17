@@ -14,12 +14,11 @@ import { fileURLToPath } from "node:url";
 import { createPicker } from "../src/lib/ai/pick";
 import { gatewayAvailable, pickModelId } from "../src/lib/ai/models";
 import { runEvals, type EvalReport, type ScenarioKey } from "../src/lib/evals/run";
-import { SCENARIOS } from "../src/lib/scenarios";
-import acme from "../data/keys/acme-retail.json";
-import docs from "../data/keys/docs-site.json";
+import { EVAL_SCENARIOS } from "../src/lib/scenarios";
 import injection from "../data/keys/injection.json";
-import media from "../data/keys/media-publisher.json";
-import priv from "../data/keys/private-api.json";
+import northwind1 from "../data/keys/northwind-tier1.json";
+import northwind2 from "../data/keys/northwind-tier2.json";
+import northwind3 from "../data/keys/northwind-tier3.json";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 for (const f of [".env.local", ".env"]) {
@@ -31,10 +30,9 @@ for (const f of [".env.local", ".env"]) {
 }
 
 const KEYS = {
-  "acme-retail": acme,
-  "docs-site": docs,
-  "media-publisher": media,
-  "private-api": priv,
+  "northwind-tier1": northwind1,
+  "northwind-tier2": northwind2,
+  "northwind-tier3": northwind3,
   injection,
 } as unknown as Record<string, ScenarioKey>;
 
@@ -74,7 +72,7 @@ async function main() {
   }
   const picker = useModel ? createPicker() : undefined;
   if (useModel) console.log(`Running with model ${pickModelId()} through AI Gateway...`);
-  const report = await runEvals(SCENARIOS, KEYS, { picker });
+  const report = await runEvals(EVAL_SCENARIOS, KEYS, { picker });
   print(report);
   const outDir = join(root, "data", "evals");
   mkdirSync(outDir, { recursive: true });

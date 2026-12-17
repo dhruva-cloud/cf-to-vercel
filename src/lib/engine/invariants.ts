@@ -170,10 +170,14 @@ export function checkInvariants(a: InvariantInput): InvariantResult[] {
   {
     const t = "No origin silently disappears";
     const problems: string[] = [];
+    const behaviorOf = new Map(a.dist.behaviors.map((b) => [b.id, b]));
     for (const o of a.dist.origins) {
-      const kept = a.rows.some(
-        (r) => r.originId === o.id && ["proxied", "stays", "decide"].includes(vBy.get(r.id)?.treatment ?? ""),
-      );
+      const kept = a.rows.some((r) => {
+        const treatment = vBy.get(r.id)?.treatment ?? "";
+        if (r.originId === o.id) return ["proxied", "stays", "decide"].includes(treatment);
+        // An origin-group member that is not the primary stays in use only while CloudFront keeps serving the path.
+        return ["stays", "decide"].includes(treatment) && !!behaviorOf.get(r.id)?.failover?.members.includes(o.id);
+      });
       const retired = a.plan.retiredOrigins.includes(o.id);
       if (kept === retired) problems.push(`${o.id}: ${kept ? "kept and retired" : "neither kept nor retired"}`);
     }

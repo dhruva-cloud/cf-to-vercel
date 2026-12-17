@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { assess } from "../src/lib/engine/assess";
+import { applyHumanChoice, assess } from "../src/lib/engine/assess";
 import { checkInvariants, type InvariantInput } from "../src/lib/engine/invariants";
 import type { Assessment, PresetId, Verdict } from "../src/lib/engine/types";
-import { smallEstate } from "./helpers";
+import { behavior, customOrigin, distConfig, s3Origin, smallEstate } from "./helpers";
 
 let base: Assessment;
 beforeAll(async () => {
@@ -107,5 +107,29 @@ describe("checkInvariants", () => {
     expect(failing(input({ verdicts: pem }))).toContain("secrets");
     const bearer = withVerdict("default", { rationale: "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789" });
     expect(failing(input({ verdicts: bearer }))).toContain("secrets");
+  });
+});
+
+describe("origin groups and the origins invariant", () => {
+  const grouped = () =>
+    distConfig({
+      origins: [customOrigin("app", "origin.example.org"), s3Origin("snap", "snap.s3.us-east-1.amazonaws.com", { oac: "E1" })],
+      groups: [{ id: "g", members: ["app", "snap"] }],
+      default: behavior({ origin: "g" }),
+    });
+
+  it("a failover member counts as kept while the path stays or waits, and as retired once it is proxied", async () => {
+    const a = await assess({ config: grouped() });
+    expect(a.verdicts[0].treatment).toBe("decide");
+    expect(a.invariants.filter((i) => !i.ok)).toEqual([]);
+    expect(a.plan.retiredOrigins).toEqual([]);
+
+    const proxied = applyHumanChoice(a, "default", "proxy-via-rewrite");
+    expect(proxied.plan.retiredOrigins).toEqual(["snap"]);
+    expect(proxied.invariants.filter((i) => !i.ok)).toEqual([]);
+
+    const stays = applyHumanChoice(a, "default", "keep-in-aws");
+    expect(stays.plan.retiredOrigins).toEqual([]);
+    expect(stays.invariants.filter((i) => !i.ok)).toEqual([]);
   });
 });

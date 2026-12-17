@@ -1,6 +1,6 @@
 import { assess, type Picker } from "../engine/assess";
 import type { Assessment, OptionId, PresetId, Treatment } from "../engine/types";
-import type { Scenario } from "../scenarios";
+import { assessInputFor, type Scenario } from "../scenarios";
 
 /**
  * Eval harness. It scores an assessment against an answer key written alongside the rules.
@@ -142,7 +142,7 @@ export async function scoreScenario(
   key: ScenarioKey,
   deps: { picker?: Picker } = {},
 ): Promise<ScenarioScore> {
-  const base = await assess({ config: scenario.config, note: scenario.note }, deps);
+  const base = await assess({ ...assessInputFor(scenario) }, deps);
   const rows = scoreRows(base, key);
   const baseTreatment = new Map(base.verdicts.map((v) => [v.rowId, v.treatment]));
   let forbiddenText = modelText(base);
@@ -151,7 +151,7 @@ export async function scoreScenario(
   const curveballs: CurveballScore[] = [];
   for (const cb of key.curveballs) {
     const after = await assess(
-      { config: scenario.config, note: scenario.note, constraints: [cb.preset], prior: base.meta.snapshot },
+      { ...assessInputFor(scenario), constraints: [cb.preset], prior: base.meta.snapshot },
       deps,
     );
     forbiddenText += "\n" + modelText(after);

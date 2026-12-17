@@ -1,4 +1,4 @@
-import type { Behavior, Distribution, Origin, OriginKind } from "../cloudfront/types";
+import type { Behavior, Distribution, Origin, OriginKind, ResponseHeadersInfo } from "../cloudfront/types";
 import { hashString, translatePattern } from "./patterns";
 import { clean } from "./util";
 import type { OptionDef, OptionId, PresetId, Row, Treatment } from "./types";
@@ -136,6 +136,11 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
 
 const pick = (...ids: OptionId[]): OptionDef[] => ids.map((id) => OPTIONS[id]);
 
+const SIGNED_RISKS = [
+  "Signed URLs or cookies are checked by CloudFront against its key group; links must keep being issued for whichever hostname still serves them.",
+  "Proxying through Vercel would not carry the CloudFront signature check with it.",
+];
+
 const ttlText = (b: Behavior): string => {
   const c = b.cache;
   if (c.source === "unknown") return "Cache TTLs could not be determined";
@@ -143,14 +148,28 @@ const ttlText = (b: Behavior): string => {
   return `Cache: ${c.policyName ?? "legacy TTL fields"} (${t})`;
 };
 
+const headersFact = (h: ResponseHeadersInfo): string => {
+  if (!h.headers) return `Response headers policy ${clean(h.policyId, 40)} is attached; its contents were not read`;
+  if (h.headers.length === 0) return `Response headers policy "${clean(h.name ?? h.policyId, 48)}" adds no header this tool can translate`;
+  return `Response headers policy "${clean(h.name ?? h.policyId, 48)}" adds ${h.headers.length} header(s): ${h.headers.map((x) => x.key).join(", ")}`;
+};
+
 type Draft = Omit<Row, "hash" | "because" | "locked">;
 
-function analyzeBase(b: Behavior, o: Origin): Draft {
+function analyzeKind(b: Behavior, o: Origin): Draft {
   const facts: string[] = [
     `Origin "${clean(o.id, 40)}" is a ${KIND_LABEL[o.kind]}${o.awsRegion ? ` in ${o.awsRegion}` : ""}`,
   ];
   if (o.path) facts.push(`CloudFront prepends OriginPath "${o.path}" to every origin request`);
   if (o.protocolPolicy) facts.push(`CloudFront talks to this origin over ${o.protocolPolicy}`);
+  if (o.shield) facts.push(`Origin Shield is on for this origin${o.shield.region ? ` (${clean(o.shield.region, 24)})` : ""}`);
+  if (b.failover) {
+    const [primary, ...rest] = b.failover.members;
+    const next = rest.map((m) => `"${clean(m, 40)}"`).join(", ") || "no other member";
+    const codes = b.failover.statusCodes.length ? ` on ${b.failover.statusCodes.join(", ")}` : "";
+    facts.push(`Failover: the path targets origin group "${clean(b.failover.groupId, 40)}" (primary "${clean(primary, 40)}", then ${next}${codes})`);
+  }
+  if (b.responseHeaders) facts.push(headersFact(b.responseHeaders));
   if (b.signed) facts.push("Viewers present signed URLs or cookies (trusted key groups or signers)");
   for (const f of b.edgeFunctions) {
     facts.push(`Edge function "${clean(f.name, 48)}" (${f.kind}, ${clean(f.eventType, 20)}); its code is not in the config`);
@@ -168,6 +187,9 @@ function analyzeBase(b: Behavior, o: Origin): Draft {
   if (o.kind === "unknown") flags.push("unclassified-origin");
   if (o.protocolPolicy === "http-only") flags.push("http-only-origin");
   if (o.customHeaderNames.length) flags.push("origin-header-required");
+  if (b.failover) flags.push("origin-group-failover");
+  if (o.shield) flags.push("origin-shield");
+  if (b.responseHeaders && !b.responseHeaders.headers) flags.push("response-headers-unread");
 
   const common = { id: b.id, pattern: b.pattern, originId: o.id, originKind: o.kind, facts, flags };
 
@@ -183,6 +205,8 @@ function analyzeBase(b: Behavior, o: Origin): Draft {
     if (b.edgeFunctions.some((f) => f.kind === "lambda-edge")) {
       risks.push("Lambda@Edge logic cannot be expressed as a Firewall rule.");
     }
+    // A signed path keeps its signature risks even when an edge function decides the rule, or they are lost.
+    if (b.signed) risks.push(...SIGNED_RISKS);
     return {
       ...common,
       allowed: ["decide", "stays"],
@@ -210,10 +234,7 @@ function analyzeBase(b: Behavior, o: Origin): Draft {
       ruleDefault: "decide",
       suggestedOption: "keep-in-aws",
       options: pick("keep-in-aws", "move-app-to-vercel"),
-      risks: [
-        "Signed URLs or cookies are checked by CloudFront against its key group; links must keep being issued for whichever hostname still serves them.",
-        "Proxying through Vercel would not carry the CloudFront signature check with it.",
-      ],
+      risks: [...SIGNED_RISKS],
       capabilityIds: o.kind === "s3-oac" || o.kind === "s3-oai" ? ["aws.oac-only-own-distribution"] : [],
     };
   }
@@ -302,6 +323,43 @@ function analyzeBase(b: Behavior, o: Origin): Draft {
       };
     }
   }
+}
+
+/**
+ * Findings that hold whichever branch matched above: an origin group, Origin Shield, and a path that
+ * is both signed and behind an edge function. They add risks, and a failover group takes away the
+ * automatic proxy default, because a rewrite has a single destination.
+ */
+function analyzeBase(b: Behavior, o: Origin): Draft {
+  const d = analyzeKind(b, o);
+  const risks = [...d.risks];
+  let out: Draft = d;
+
+  if (b.signed && b.edgeFunctions.length > 0) {
+    risks.push(
+      "This path also requires signed URLs or cookies. Whatever replaces the edge function must not weaken that check.",
+    );
+  }
+
+  if (b.failover) {
+    const rest = b.failover.members.slice(1).map((m) => `"${clean(m, 40)}"`).join(", ") || "another origin";
+    risks.push(
+      `A Vercel rewrite has one destination, so automatic failover from "${clean(b.failover.members[0], 40)}" to ${rest} is not carried over. Decide how this path should behave when its origin is down.`,
+    );
+    if (d.ruleDefault === "proxied") {
+      const suggested =
+        d.options.find((x) => x.id === "keep-in-aws")?.id ?? d.options.find((x) => x.treatment === "stays")?.id ?? d.options[0]?.id;
+      out = { ...d, allowed: d.allowed.filter((t) => t !== "proxied"), ruleDefault: "decide", suggestedOption: suggested };
+    }
+  }
+
+  if (o.shield && out.options.some((x) => x.treatment === "proxied")) {
+    risks.push(
+      "Origin Shield has no counterpart in a Vercel rewrite, so cache misses are no longer collapsed through one AWS region and origin load can rise after the move.",
+    );
+  }
+
+  return { ...out, risks };
 }
 
 /** Applies constraint presets to a draft row. Locks fix the treatment; narrowing removes options. */

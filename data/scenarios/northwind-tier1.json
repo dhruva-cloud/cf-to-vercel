@@ -1,77 +1,23 @@
 {
-  "id": "acme-retail",
-  "title": "Acme Retail storefront",
-  "summary": "Mixed estate: SSR storefront on an ALB, an API Gateway API, CI-built static assets, signed invoice downloads, an IP-gated admin path, WAF and geo rules.",
-  "note": "Next.js storefront runs on ECS behind the ALB; the team wants to move the storefront UI to Vercel but keep the orders and inventory API on API Gateway for now. Static assets are built by CI and uploaded to the assets bucket. Invoices live in the private downloads bucket and are shared with signed URLs. /admin is restricted to office IPs by a CloudFront Function.",
+  "id": "northwind-tier1",
+  "title": "Northwind tier 1: routes, geo, caching, headers",
+  "summary": "A storefront on a Lambda function URL behind CloudFront, with no custom domain, using configuration only: path routing, a country block, cache policies and a security-headers policy. Every path can be proxied.",
+  "note": "Northwind Outfitters sells outdoor gear. The storefront is served by a Lambda function URL behind CloudFront, and it has no custom domain yet: shoppers use the distribution's cloudfront.net address. Product and category pages are cached for a few minutes. The team wants Vercel in front first, with the origin staying where it is for now. Static files and the API come from the same origin. There are no edge functions: routing, the country block and the security headers all live in the CloudFront configuration.",
   "config": {
     "ETag": "E2EXAMPLEETAG",
     "DistributionConfig": {
-      "CallerReference": "demo-fixture-1",
+      "CallerReference": "northwind-tier-1",
       "Aliases": {
-        "Quantity": 2,
-        "Items": [
-          "acme-retail.example",
-          "www.acme-retail.example"
-        ]
+        "Quantity": 0
       },
       "DefaultRootObject": "",
       "Origins": {
-        "Quantity": 4,
+        "Quantity": 1,
         "Items": [
           {
-            "Id": "web-alb",
-            "DomainName": "acme-web-1234567890.us-east-1.elb.amazonaws.com",
+            "Id": "nw-app",
+            "DomainName": "abcd1234efgh5678abcd1234efgh5678.lambda-url.us-east-1.on.aws",
             "OriginPath": "",
-            "CustomHeaders": {
-              "Quantity": 1,
-              "Items": [
-                {
-                  "HeaderName": "X-Origin-Verify",
-                  "HeaderValue": "demo-value-not-a-real-secret"
-                }
-              ]
-            },
-            "CustomOriginConfig": {
-              "HTTPPort": 80,
-              "HTTPSPort": 443,
-              "OriginProtocolPolicy": "https-only",
-              "OriginSslProtocols": {
-                "Quantity": 1,
-                "Items": [
-                  "TLSv1.2"
-                ]
-              },
-              "OriginReadTimeout": 30,
-              "OriginKeepaliveTimeout": 5
-            },
-            "ConnectionAttempts": 3,
-            "ConnectionTimeout": 10,
-            "OriginShield": {
-              "Enabled": false
-            },
-            "OriginAccessControlId": ""
-          },
-          {
-            "Id": "assets-s3",
-            "DomainName": "acme-retail-assets.s3.us-east-1.amazonaws.com",
-            "OriginPath": "",
-            "CustomHeaders": {
-              "Quantity": 0
-            },
-            "S3OriginConfig": {
-              "OriginAccessIdentity": ""
-            },
-            "ConnectionAttempts": 3,
-            "ConnectionTimeout": 10,
-            "OriginShield": {
-              "Enabled": false
-            },
-            "OriginAccessControlId": "E2EXAMPLEOAC01"
-          },
-          {
-            "Id": "api-gw",
-            "DomainName": "a1b2c3d4e5.execute-api.us-east-1.amazonaws.com",
-            "OriginPath": "/prod",
             "CustomHeaders": {
               "Quantity": 0
             },
@@ -85,7 +31,7 @@
                   "TLSv1.2"
                 ]
               },
-              "OriginReadTimeout": 30,
+              "OriginReadTimeout": 60,
               "OriginKeepaliveTimeout": 5
             },
             "ConnectionAttempts": 3,
@@ -94,23 +40,6 @@
               "Enabled": false
             },
             "OriginAccessControlId": ""
-          },
-          {
-            "Id": "downloads-s3",
-            "DomainName": "acme-retail-private-downloads.s3.us-east-1.amazonaws.com",
-            "OriginPath": "",
-            "CustomHeaders": {
-              "Quantity": 0
-            },
-            "S3OriginConfig": {
-              "OriginAccessIdentity": ""
-            },
-            "ConnectionAttempts": 3,
-            "ConnectionTimeout": 10,
-            "OriginShield": {
-              "Enabled": false
-            },
-            "OriginAccessControlId": "E2EXAMPLEOAC01"
           }
         ]
       },
@@ -118,7 +47,7 @@
         "Quantity": 0
       },
       "DefaultCacheBehavior": {
-        "TargetOriginId": "web-alb",
+        "TargetOriginId": "nw-app",
         "TrustedSigners": {
           "Enabled": false,
           "Quantity": 0
@@ -129,15 +58,11 @@
         },
         "ViewerProtocolPolicy": "redirect-to-https",
         "AllowedMethods": {
-          "Quantity": 7,
+          "Quantity": 3,
           "Items": [
             "GET",
             "HEAD",
-            "OPTIONS",
-            "PUT",
-            "PATCH",
-            "POST",
-            "DELETE"
+            "OPTIONS"
           ],
           "CachedMethods": {
             "Quantity": 3,
@@ -157,15 +82,53 @@
           "Quantity": 0
         },
         "FieldLevelEncryptionId": "",
-        "CachePolicyId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
-        "OriginRequestPolicyId": "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+        "CachePolicyId": "7a1c0d2e-5b3f-4c8a-9e61-0b2d4f6a8c10",
+        "OriginRequestPolicyId": "b689b0a8-53d0-40ab-baf2-68738e2966ac",
+        "ResponseHeadersPolicyId": "c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c"
       },
       "CacheBehaviors": {
-        "Quantity": 4,
+        "Quantity": 5,
         "Items": [
           {
-            "PathPattern": "/static/*",
-            "TargetOriginId": "assets-s3",
+            "PathPattern": "/_next/static/*",
+            "TargetOriginId": "nw-app",
+            "TrustedSigners": {
+              "Enabled": false,
+              "Quantity": 0
+            },
+            "TrustedKeyGroups": {
+              "Enabled": false,
+              "Quantity": 0
+            },
+            "ViewerProtocolPolicy": "redirect-to-https",
+            "AllowedMethods": {
+              "Quantity": 2,
+              "Items": [
+                "GET",
+                "HEAD"
+              ],
+              "CachedMethods": {
+                "Quantity": 2,
+                "Items": [
+                  "GET",
+                  "HEAD"
+                ]
+              }
+            },
+            "SmoothStreaming": false,
+            "Compress": true,
+            "LambdaFunctionAssociations": {
+              "Quantity": 0
+            },
+            "FunctionAssociations": {
+              "Quantity": 0
+            },
+            "FieldLevelEncryptionId": "",
+            "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6"
+          },
+          {
+            "PathPattern": "/img/*",
+            "TargetOriginId": "nw-app",
             "TrustedSigners": {
               "Enabled": false,
               "Quantity": 0
@@ -202,7 +165,7 @@
           },
           {
             "PathPattern": "/api/*",
-            "TargetOriginId": "api-gw",
+            "TargetOriginId": "nw-app",
             "TrustedSigners": {
               "Enabled": false,
               "Quantity": 0
@@ -245,48 +208,8 @@
             "OriginRequestPolicyId": "b689b0a8-53d0-40ab-baf2-68738e2966ac"
           },
           {
-            "PathPattern": "/downloads/*",
-            "TargetOriginId": "downloads-s3",
-            "TrustedSigners": {
-              "Enabled": false,
-              "Quantity": 0
-            },
-            "TrustedKeyGroups": {
-              "Enabled": true,
-              "Quantity": 1,
-              "Items": [
-                "kg-EXAMPLE0001"
-              ]
-            },
-            "ViewerProtocolPolicy": "redirect-to-https",
-            "AllowedMethods": {
-              "Quantity": 2,
-              "Items": [
-                "GET",
-                "HEAD"
-              ],
-              "CachedMethods": {
-                "Quantity": 2,
-                "Items": [
-                  "GET",
-                  "HEAD"
-                ]
-              }
-            },
-            "SmoothStreaming": false,
-            "Compress": true,
-            "LambdaFunctionAssociations": {
-              "Quantity": 0
-            },
-            "FunctionAssociations": {
-              "Quantity": 0
-            },
-            "FieldLevelEncryptionId": "",
-            "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6"
-          },
-          {
-            "PathPattern": "/admin/*",
-            "TargetOriginId": "web-alb",
+            "PathPattern": "/product/*",
+            "TargetOriginId": "nw-app",
             "TrustedSigners": {
               "Enabled": false,
               "Quantity": 0
@@ -297,15 +220,11 @@
             },
             "ViewerProtocolPolicy": "redirect-to-https",
             "AllowedMethods": {
-              "Quantity": 7,
+              "Quantity": 3,
               "Items": [
                 "GET",
                 "HEAD",
-                "OPTIONS",
-                "PUT",
-                "PATCH",
-                "POST",
-                "DELETE"
+                "OPTIONS"
               ],
               "CachedMethods": {
                 "Quantity": 3,
@@ -322,32 +241,60 @@
               "Quantity": 0
             },
             "FunctionAssociations": {
-              "Quantity": 1,
-              "Items": [
-                {
-                  "FunctionARN": "arn:aws:cloudfront::111122223333:function/admin-ip-allowlist",
-                  "EventType": "viewer-request"
-                }
-              ]
+              "Quantity": 0
             },
             "FieldLevelEncryptionId": "",
-            "CachePolicyId": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
-            "OriginRequestPolicyId": "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+            "CachePolicyId": "7a1c0d2e-5b3f-4c8a-9e61-0b2d4f6a8c10",
+            "OriginRequestPolicyId": "b689b0a8-53d0-40ab-baf2-68738e2966ac",
+            "ResponseHeadersPolicyId": "c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c"
+          },
+          {
+            "PathPattern": "/category/*",
+            "TargetOriginId": "nw-app",
+            "TrustedSigners": {
+              "Enabled": false,
+              "Quantity": 0
+            },
+            "TrustedKeyGroups": {
+              "Enabled": false,
+              "Quantity": 0
+            },
+            "ViewerProtocolPolicy": "redirect-to-https",
+            "AllowedMethods": {
+              "Quantity": 3,
+              "Items": [
+                "GET",
+                "HEAD",
+                "OPTIONS"
+              ],
+              "CachedMethods": {
+                "Quantity": 3,
+                "Items": [
+                  "GET",
+                  "HEAD",
+                  "OPTIONS"
+                ]
+              }
+            },
+            "SmoothStreaming": false,
+            "Compress": true,
+            "LambdaFunctionAssociations": {
+              "Quantity": 0
+            },
+            "FunctionAssociations": {
+              "Quantity": 0
+            },
+            "FieldLevelEncryptionId": "",
+            "CachePolicyId": "7a1c0d2e-5b3f-4c8a-9e61-0b2d4f6a8c10",
+            "OriginRequestPolicyId": "b689b0a8-53d0-40ab-baf2-68738e2966ac",
+            "ResponseHeadersPolicyId": "c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c"
           }
         ]
       },
       "CustomErrorResponses": {
-        "Quantity": 1,
-        "Items": [
-          {
-            "ErrorCode": 404,
-            "ResponsePagePath": "/404.html",
-            "ResponseCode": "404",
-            "ErrorCachingMinTTL": 10
-          }
-        ]
+        "Quantity": 0
       },
-      "Comment": "Acme Retail storefront (synthetic demo data)",
+      "Comment": "Northwind Outfitters storefront, tier 1 of 3 (synthetic demo data)",
       "Logging": {
         "Enabled": false,
         "IncludeCookies": false,
@@ -357,24 +304,69 @@
       "PriceClass": "PriceClass_100",
       "Enabled": true,
       "ViewerCertificate": {
-        "CloudFrontDefaultCertificate": false,
-        "ACMCertificateArn": "arn:aws:acm:us-east-1:111122223333:certificate/00000000-0000-0000-0000-000000000000",
-        "SSLSupportMethod": "sni-only",
-        "MinimumProtocolVersion": "TLSv1.2_2021"
+        "CloudFrontDefaultCertificate": true
       },
       "Restrictions": {
         "GeoRestriction": {
-          "RestrictionType": "whitelist",
-          "Quantity": 2,
+          "RestrictionType": "blacklist",
+          "Quantity": 4,
           "Items": [
-            "US",
-            "CA"
+            "CU",
+            "IR",
+            "KP",
+            "SY"
           ]
         }
       },
-      "WebACLId": "arn:aws:wafv2:us-east-1:111122223333:global/webacl/acme-retail-acl/00000000-0000-0000-0000-000000000000",
+      "WebACLId": "",
       "HttpVersion": "http2and3",
       "IsIPV6Enabled": true
+    }
+  },
+  "resolved": {
+    "cachePolicies": {
+      "7a1c0d2e-5b3f-4c8a-9e61-0b2d4f6a8c10": {
+        "name": "nw-html-5m",
+        "minTtl": 0,
+        "defaultTtl": 300,
+        "maxTtl": 86400
+      }
+    },
+    "responseHeadersPolicies": {
+      "c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c": {
+        "Comment": "Security headers for the storefront pages (synthetic demo data)",
+        "Name": "nw-security-headers",
+        "SecurityHeadersConfig": {
+          "ContentTypeOptions": {
+            "Override": true
+          },
+          "ReferrerPolicy": {
+            "Override": true,
+            "ReferrerPolicy": "strict-origin-when-cross-origin"
+          },
+          "StrictTransportSecurity": {
+            "Override": true,
+            "AccessControlMaxAgeSec": 31536000,
+            "IncludeSubdomains": true,
+            "Preload": false
+          }
+        },
+        "CustomHeadersConfig": {
+          "Quantity": 2,
+          "Items": [
+            {
+              "Header": "Permissions-Policy",
+              "Value": "camera=(), microphone=(), geolocation=()",
+              "Override": true
+            },
+            {
+              "Header": "Content-Security-Policy-Report-Only",
+              "Value": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+              "Override": true
+            }
+          ]
+        }
+      }
     }
   }
 }

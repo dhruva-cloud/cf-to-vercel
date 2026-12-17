@@ -1,7 +1,12 @@
-import { CloudFrontClient, GetCachePolicyCommand, GetDistributionCommand } from "@aws-sdk/client-cloudfront";
+import {
+  CloudFrontClient,
+  GetCachePolicyCommand,
+  GetDistributionCommand,
+  GetResponseHeadersPolicyCommand,
+} from "@aws-sdk/client-cloudfront";
 import { awsCredentialsProvider } from "@vercel/oidc-aws-credentials-provider";
 import { MANAGED_CACHE_POLICIES } from "../cloudfront/managed-policies";
-import type { ResolvedCachePolicy } from "../cloudfront/types";
+import type { ResolvedCachePolicy, ResolvedResponseHeadersPolicies } from "../cloudfront/types";
 import { clean } from "../engine/util";
 
 /**
@@ -11,7 +16,8 @@ import { clean } from "../engine/util";
  *    credentials by assuming a role (see AWS_SETUP.md). The role can only read.
  *  - Only distributions listed in DEMO_DISTRIBUTION_IDS can be read, and the ids are validated
  *    before they reach the AWS SDK.
- *  - Only two calls are made: GetDistribution, and GetCachePolicy for custom cache policies only.
+ *  - Only three calls are made: GetDistribution, GetCachePolicy for custom cache policies only, and
+ *    GetResponseHeadersPolicy for the response headers policies the behaviors name.
  *  - AWS error text is never forwarded to the browser; it can contain account ids and ARNs.
  */
 
@@ -82,19 +88,29 @@ export function mapAwsError(e: unknown): AwsReadError {
 type Raw = Record<string, unknown>;
 const isObj = (v: unknown): v is Raw => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** Ids of cache policies that are neither managed (known) nor already resolved. */
-export function customPolicyIds(distribution: unknown): string[] {
+const POLICY_ID = /^[A-Za-z0-9-]{10,64}$/;
+
+/** A field's distinct, well-formed values across the default behavior and every cache behavior, capped. */
+function behaviorIds(distribution: unknown, field: "CachePolicyId" | "ResponseHeadersPolicyId", skip: (id: string) => boolean): string[] {
   const cfg = isObj(distribution) && isObj(distribution.DistributionConfig) ? distribution.DistributionConfig : {};
   const behaviors: unknown[] = [];
   if (isObj(cfg.DefaultCacheBehavior)) behaviors.push(cfg.DefaultCacheBehavior);
   if (isObj(cfg.CacheBehaviors) && Array.isArray(cfg.CacheBehaviors.Items)) behaviors.push(...cfg.CacheBehaviors.Items);
   const ids = new Set<string>();
   for (const b of behaviors) {
-    const id = isObj(b) && typeof b.CachePolicyId === "string" ? b.CachePolicyId : "";
-    if (id && !MANAGED_CACHE_POLICIES[id] && /^[A-Za-z0-9-]{10,64}$/.test(id)) ids.add(id);
+    const id = isObj(b) && typeof b[field] === "string" ? b[field] : "";
+    if (id && !skip(id) && POLICY_ID.test(id)) ids.add(id);
   }
   return [...ids].slice(0, MAX_CUSTOM_POLICIES);
 }
+
+/** Ids of cache policies that are neither managed (known) nor already resolved. */
+export const customPolicyIds = (distribution: unknown): string[] =>
+  behaviorIds(distribution, "CachePolicyId", (id) => Boolean(MANAGED_CACHE_POLICIES[id]));
+
+/** Ids of the response headers policies the behaviors name. Managed ones are read too: their contents are not bundled. */
+export const responseHeadersPolicyIds = (distribution: unknown): string[] =>
+  behaviorIds(distribution, "ResponseHeadersPolicyId", () => false);
 
 export interface LiveDistribution {
   /** Shaped like `aws cloudfront get-distribution`, which the normalizer accepts as is. */
@@ -102,6 +118,8 @@ export interface LiveDistribution {
   id: string;
   domainName?: string;
   resolvedCachePolicies: Record<string, ResolvedCachePolicy>;
+  /** Response headers policy configs by id, as `GetResponseHeadersPolicy` returns them. */
+  resolvedResponseHeadersPolicies: ResolvedResponseHeadersPolicies;
 }
 
 const withTimeout = () => ({ abortSignal: AbortSignal.timeout(AWS_TIMEOUT_MS) });
@@ -129,11 +147,28 @@ export async function readDistribution(client: CloudFrontLike, id: string): Prom
     );
     for (const f of fetched) if (f) resolved[f[0]] = f[1];
 
+    const headers: ResolvedResponseHeadersPolicies = {};
+    const fetchedHeaders = await Promise.all(
+      responseHeadersPolicyIds(d).map(async (policyId) => {
+        try {
+          const r = (await client.send(new GetResponseHeadersPolicyCommand({ Id: policyId }), withTimeout())) as {
+            ResponseHeadersPolicy?: { ResponseHeadersPolicyConfig?: unknown };
+          };
+          const c = r.ResponseHeadersPolicy?.ResponseHeadersPolicyConfig;
+          return isObj(c) ? ([policyId, c] as const) : null;
+        } catch {
+          return null; // an unreadable policy is reported as "not read", never guessed
+        }
+      }),
+    );
+    for (const f of fetchedHeaders) if (f) headers[f[0]] = f[1];
+
     return {
       config: { Distribution: d },
       id: typeof d.Id === "string" ? d.Id : id,
       domainName: typeof d.DomainName === "string" ? d.DomainName : undefined,
       resolvedCachePolicies: resolved,
+      resolvedResponseHeadersPolicies: headers,
     };
   } catch (e) {
     throw e instanceof AwsReadError ? e : mapAwsError(e);

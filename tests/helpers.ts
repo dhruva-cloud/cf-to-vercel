@@ -16,7 +16,7 @@ export function s3Origin(id: string, domain: string, opts: { oac?: string; oai?:
 export function customOrigin(
   id: string,
   domain: string,
-  opts: { protocol?: "http-only" | "https-only" | "match-viewer"; path?: string; headers?: string[] } = {},
+  opts: { protocol?: "http-only" | "https-only" | "match-viewer"; path?: string; headers?: string[]; shield?: string } = {},
 ) {
   return {
     Id: id,
@@ -28,6 +28,7 @@ export function customOrigin(
       HTTPSPort: 443,
       OriginProtocolPolicy: opts.protocol ?? "https-only",
     },
+    OriginShield: opts.shield ? { Enabled: true, OriginShieldRegion: opts.shield } : { Enabled: false },
   };
 }
 
@@ -50,6 +51,7 @@ export interface BehaviorOpts {
   signed?: boolean;
   cfFunction?: string;
   lambdaEdge?: string;
+  headersPolicy?: string;
 }
 
 export function behavior(o: BehaviorOpts) {
@@ -71,6 +73,7 @@ export function behavior(o: BehaviorOpts) {
       { EventType: "viewer-request", FunctionARN: `arn:aws:cloudfront::111122223333:function/${o.cfFunction}` },
     ]);
   }
+  if (o.headersPolicy) b.ResponseHeadersPolicyId = o.headersPolicy;
   if (o.lambdaEdge) {
     b.LambdaFunctionAssociations = items([
       { EventType: "origin-request", LambdaFunctionARN: `arn:aws:lambda:us-east-1:111122223333:function:${o.lambdaEdge}:3` },
@@ -81,6 +84,7 @@ export function behavior(o: BehaviorOpts) {
 
 export interface ConfigOpts {
   origins: unknown[];
+  groups?: { id: string; members: string[]; codes?: number[] }[];
   behaviors?: unknown[];
   default: unknown;
   aliases?: string[];
@@ -99,6 +103,15 @@ export function distConfig(o: ConfigOpts) {
       Aliases: items(o.aliases ?? []),
       Comment: o.comment ?? "",
       Origins: items(o.origins),
+      OriginGroups: o.groups
+        ? items(
+            o.groups.map((g) => ({
+              Id: g.id,
+              FailoverCriteria: { StatusCodes: items(g.codes ?? [500, 502, 503, 504]) },
+              Members: items(g.members.map((m) => ({ OriginId: m }))),
+            })),
+          )
+        : { Quantity: 0 },
       DefaultCacheBehavior: o.default,
       CacheBehaviors: items(o.behaviors ?? []),
       ...(o.waf ? { WebACLId: o.waf } : {}),
