@@ -417,7 +417,7 @@ describe("POST /api/deploy: the mirror project", () => {
     const files = dep.body!.files as { file: string; data: string }[];
     expect(files.map((f) => f.file)).toEqual(["vercel.json"]);
     const served = JSON.parse(Buffer.from(files[0].data, "base64").toString());
-    expect(served.rewrites).toHaveLength(6);
+    expect(served.rewrites).toHaveLength(7); // six paths, plus the root path's own rule
     expect((dep.body!.meta as Record<string, string>).cfVercelJson).toBe(body.mirror.fingerprint);
   });
 

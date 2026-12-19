@@ -103,7 +103,8 @@ describe("treatments", () => {
   it("proxied rows produce rewrites in precedence order with the catch-all last", () => {
     const p = plan(cfg, { b1: ["proxied", "proxy-via-rewrite"], default: ["proxied", "proxy-via-rewrite"] });
     const rw = p.vercelJson.rewrites as { source: string }[];
-    expect(rw.map((r) => r.source)).toEqual(["/api/:path*", "/:path*"]);
+    // "/" gets its own rule before the catch-all: Vercel does not apply "/:path*" to the root path.
+    expect(rw.map((r) => r.source)).toEqual(["/api/:path*", "/", "/:path*"]);
   });
 
   it("via-cloudfront-host rewrites to the distribution's own domain, or to a loud placeholder", () => {
@@ -313,7 +314,7 @@ describe("response headers policies, grouped risks and failover origins", () => 
       { [P]: SECURITY, [Q]: OTHER },
     );
     const sources = (p.vercelJson.headers as { source: string }[]).map((h) => h.source);
-    expect(sources).toEqual(["/special/:path*", "/:path*"]);
+    expect(sources).toEqual(["/special/:path*", "/", "/:path*"]);
     expect(p.notes.join("\n")).toMatch(/entry for the catch-all source matches every path, including paths that other CloudFront behaviors served/);
   });
 

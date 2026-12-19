@@ -246,6 +246,11 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
           );
           break;
         }
+        // Vercel does not apply the catch-all "/:path*" to the root path itself (checked on a deployment that
+        // holds only vercel.json: "/" answered NOT_FOUND while "/anything" was proxied), so "/" gets its own rule.
+        if (t.kind === "catch-all" && dest.endsWith("/:path*")) {
+          rewrites.push({ source: "/", destination: dest.slice(0, -":path*".length) });
+        }
         rewrites.push({ source: t.source, destination: dest });
         if (viaCf && !dist.domainName) {
           todos.push(`[${row.pattern}] Replace ${PLACEHOLDER_HOST} with the distribution's cloudfront.net domain.`);
@@ -472,6 +477,10 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
   const coveredBy = (e: HeaderEntry, c: HeaderEntry) =>
     e.headers.every((h) => c.headers.some((x) => x.key.toLowerCase() === h.key.toLowerCase() && x.value === h.value));
   const headerEntries = catchAll ? headers.filter((h) => h === catchAll || !coveredBy(h, catchAll)) : headers;
+  // The same root-path gap as the rewrites: "/" gets the catch-all's headers explicitly.
+  if (catchAll && !headerEntries.some((h) => h.source === "/")) {
+    headerEntries.splice(headerEntries.indexOf(catchAll), 0, { source: "/", headers: catchAll.headers.map((h) => ({ ...h })) });
+  }
 
   const json: Record<string, unknown> = { $schema: SCHEMA_URL };
   if (rewrites.length) json.rewrites = rewrites;
