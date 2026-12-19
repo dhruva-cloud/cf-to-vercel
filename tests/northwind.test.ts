@@ -76,14 +76,16 @@ describe("the Northwind presets", () => {
   it("tier 1 rewrites every path to the Lambda function URL", async () => {
     const a = await run("northwind-tier1");
     const rewrites = a.plan.vercelJson.rewrites as { source: string; destination: string }[];
-    expect(rewrites).toHaveLength(6);
+    expect(rewrites).toHaveLength(7); // six paths, plus the root path's own rule
+    expect(rewrites.at(-2)).toEqual({ source: "/", destination: rewrites.at(-1)!.destination.replace(/:path\*$/, "") });
     for (const r of rewrites) expect(r.destination, r.source).toMatch(/^https:\/\/[a-z0-9]{32}\.lambda-url\.us-east-1\.on\.aws\//);
   });
 
   it("tier 1 turns the headers policy into one catch-all headers entry, not three copies", async () => {
     const a = await run("northwind-tier1");
     const entries = a.plan.vercelJson.headers as { source: string; headers: { key: string }[] }[];
-    expect(entries.map((e) => e.source)).toEqual(["/api/:path*", "/:path*"]);
+    expect(entries.map((e) => e.source)).toEqual(["/api/:path*", "/", "/:path*"]);
+    expect(entries[1].headers).toEqual(entries[2].headers);
     expect(entries[0].headers.map((h) => h.key)).toEqual(["x-vercel-enable-rewrite-caching"]);
     expect(entries[1].headers.map((h) => h.key)).toEqual([
       "X-Content-Type-Options",
