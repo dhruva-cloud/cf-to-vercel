@@ -30,7 +30,8 @@ Nothing is required for the rules-only app. Set these in **Production** as neede
 | Name | Needed for | Notes |
 | --- | --- | --- |
 | `NEXT_PUBLIC_REPO_URL` | Repo links in the footer and on the Customer overview | Read at **build** time, so redeploy after changing it. |
-| `AWS_ROLE_ARN`, `DEMO_DISTRIBUTION_IDS` | Live AWS reads | See `AWS_SETUP.md`. |
+| `AWS_ROLE_ARN`, `DEMO_DISTRIBUTION_IDS` | Live AWS reads | See `AWS_SETUP.md`. The id list is optional. |
+| `MIRROR_VERCEL_TOKEN`, `MIRROR_VERCEL_TEAM`, `MIRROR_PROJECT` | *Deploy to Vercel* | See `AWS_SETUP.md`, step 6. |
 | `PICK_MODEL`, `CLASSIFY_MODEL`, `FALLBACK_MODELS` | Changing models | Plain `creator/model` ids. Defaults are `anthropic/claude-sonnet-5.5`, `anthropic/claude-haiku-5.5` and the Haiku as fallback; both ids were checked against AI Gateway's model pages on 2026-12-10. |
 | `DEMO_MODEL_ENABLED` | A kill switch | `false` switches the model off and the app runs on rules alone. |
 

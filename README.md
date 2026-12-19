@@ -2,7 +2,7 @@
 
 When a site that runs behind Amazon CloudFront moves to Vercel, the first question is what happens to each path. This tool answers it one path at a time. For every CloudFront behavior it says whether the path **moves** to Vercel, is **proxied** by Vercel to its AWS origin, **stays** in AWS, or needs a person to **decide**, and it says why.
 
-Give it a distribution (read from a sandbox AWS account, pasted as JSON, or one of the bundled examples) and an optional note about the estate. You get a verdict for each path, a generated `vercel.json`, firewall rules to create, a list of what stays in AWS, risks and a rollout plan.
+Give it a distribution, read live from an AWS account (or, optionally, pasted as JSON), and an optional note about the estate. You get a verdict for each path, a generated `vercel.json`, firewall rules to create, a list of what stays in AWS, risks and a rollout plan.
 
 It never decides alone and never executes anything. Rules limit what a model may propose, the model picks within those limits, a person confirms or overrides, and plain code writes the output.
 
@@ -20,24 +20,30 @@ It does:
 
 It does not:
 
-- change anything in Vercel or AWS. It writes text for a person to review and apply;
+- change anything in AWS. In Vercel it changes one thing, and only when asked: **Deploy to Vercel** publishes the generated `vercel.json` to a separate mirror project (see below);
 - see edge function code. A CloudFront configuration holds only a function's name and event type;
 - judge cost, performance or compliance for you.
 
 ## Try it in five minutes
 
-1. Open **Assess**. The first view is *Northwind tier 1*, a bundled example (a storefront behind CloudFront), computed from the rules alone with no model. All six paths are proxied, and the `vercel.json` and firewall tabs are ready to copy.
-2. Pick *Northwind tier 2* in the example list. The same storefront now runs CloudFront Functions on its page paths and a Lambda@Edge session check on `/account/*`, so those four paths become decisions: a configuration holds a function's name, not its code.
-3. Pick *Northwind tier 3*. Origin Shield, failover to an S3 snapshot, signed downloads with a Lambda@Edge watermark and a WAF ACL are added, and five of the eight paths need a person.
-4. On any tier, tick *Origins must not be reachable from the public internet*. The paths that were going to be proxied to a public endpoint become decisions. Only those rows change, and they are marked.
-5. Open a row's *Facts, sources and options*, pick an option, and watch the `vercel.json` tab and the lists update.
+1. Open **Assess**. It opens on **Live AWS**: it lists the CloudFront distributions the read-only role can see and assesses the first one from the rules alone, with no model. The `vercel.json` and firewall tabs are ready to copy.
+2. Pick another distribution, or press *Run assessment* to add the model's picks. Every run reads the distribution again, so a change made in CloudFront shows on the next run.
+3. Tick *Origins must not be reachable from the public internet*. The paths that were going to be proxied to a public endpoint become decisions. Only those rows change, and they are marked.
+4. Open a row's *Facts, sources and options*, pick an option, and watch the `vercel.json` tab and the lists update.
+5. Press **Deploy to Vercel** to publish this distribution's `vercel.json` to the mirror project, then open its address. Change the distribution in CloudFront, deploy again, and the mirror shows the change.
 6. Open **Customer overview** for the eight-section write-up, and **Evals** for how the rules score against hand-written answer keys.
+
+*Paste JSON (optional)* takes the output of `aws cloudfront get-distribution-config` instead. A pasted config names its cache and response headers policies but does not contain them, so a live read is more complete.
 
 With model access, *Run assessment* adds the model's picks. Without it the page says "Rules only" and still works.
 
-## The Northwind tiers: a demo without AWS
+## The mirror project: see a CloudFront change on a Vercel URL
 
-Three bundled examples describe one fictional storefront, Northwind Outfitters, behind CloudFront at three levels of complexity. They have the shape of `aws cloudfront get-distribution-config` output, so the tool reads them exactly as it reads a live distribution, and switching between them needs no AWS account. To see the same three tiers in AWS, `npm run aws:northwind -- up` creates them as disabled distributions in a sandbox account (`AWS_SETUP.md`, step 1).
+**Deploy to Vercel** reads the distribution live, generates `vercel.json` from the rules alone (never the model, so the result depends only on CloudFront), and deploys that one file to production in a second Vercel project, `cloudfront-mirror` by default. That project has no code and no build: its rewrites proxy to the same origins CloudFront uses. If production already serves the same `vercel.json`, nothing is deployed, so pressing it again is harmless. Paths that need a decision are left out and listed. Setup: `AWS_SETUP.md`, step 6.
+
+## The Northwind tiers: test fixtures
+
+The app does not offer bundled examples: it reads your distributions. Three saved configurations stay in `data/scenarios/` as fixtures for the tests and evals. They describe one fictional storefront, Northwind Outfitters, behind CloudFront at three levels of complexity, in the shape of `aws cloudfront get-distribution-config` output. To create the same three configurations in AWS and read them live, `npm run aws:northwind -- up` creates them as disabled distributions in a sandbox account (`AWS_SETUP.md`, step 1).
 
 | Tier | What is in the configuration | What the tool does with it |
 | --- | --- | --- |
@@ -45,7 +51,7 @@ Three bundled examples describe one fictional storefront, Northwind Outfitters, 
 | 2. Tier 1 plus edge code with a Vercel counterpart | A viewer-request and a viewer-response CloudFront Function on the page paths, a cache key that includes a cohort header, and a Lambda@Edge session check on `/account/*`. | The three page paths and `/account/*` need a decision, because the function code is not in the configuration. Each can be rebuilt as Next.js middleware. The static, image and API paths stay proxied. |
 | 3. Tier 2 plus no one-to-one equivalent | Origin Shield, failover to an S3 snapshot, signed downloads from a private bucket with a Lambda@Edge watermark (it stamps each PDF on the origin request), a WAF ACL. | Five paths need a decision. The tool says what a rewrite cannot carry over: failover, Origin Shield, the signature check, the watermark. |
 
-The paths, security headers, cohort cache key and the kinds of edge logic follow the author's own Northwind storefront lab (a Next.js app on a Linode VM). The configurations themselves are invented: account id `111122223333`, `.example` hostnames, a made-up Lambda function URL in tier 1, a placeholder certificate and key group. Tier 1 has the same configuration as a distribution the author runs in a sandbox account, apart from its hostname and policy ids. The bundled tiers need no AWS account or credentials.
+The paths, security headers, cohort cache key and the kinds of edge logic follow the author's own Northwind storefront lab (a Next.js app on a Linode VM). The configurations themselves are invented: account id `111122223333`, `.example` hostnames, a made-up Lambda function URL in tier 1, a placeholder certificate and key group. Tier 1 has the same configuration as a distribution the author runs in a sandbox account, apart from its hostname and policy ids.
 
 ## How it works
 
@@ -124,23 +130,25 @@ Without credentials the app runs in rules-only mode. Environment variables:
 | `AI_GATEWAY_API_KEY` | Local runs only. On Vercel the AI SDK uses the project's OIDC token, so a deployment needs no key. |
 | `PICK_MODEL`, `CLASSIFY_MODEL`, `FALLBACK_MODELS` | Gateway model ids. Defaults are `anthropic/claude-sonnet-5.5`, `anthropic/claude-haiku-5.5` and `anthropic/claude-haiku-5.5`. |
 | `DEMO_MODEL_ENABLED` | Set to `false` to switch the model off for a deployment. |
-| `AWS_ROLE_ARN`, `DEMO_DISTRIBUTION_IDS` | Enable *Live AWS* reads. See `AWS_SETUP.md`. |
+| `AWS_ROLE_ARN` | Enables *Live AWS* reads. See `AWS_SETUP.md`. |
+| `DEMO_DISTRIBUTION_IDS` | Optional allowlist of up to 5 distribution ids. Without it, the tool lists what the role can see (needs `cloudfront:ListDistributions`). |
+| `MIRROR_VERCEL_TOKEN`, `MIRROR_VERCEL_TEAM`, `MIRROR_PROJECT` | Enable *Deploy to Vercel*. See `AWS_SETUP.md`, step 6. |
 | `NEXT_PUBLIC_REPO_URL` | Shown in the footer and on the Customer overview page. |
 
 ## Where things are
 
 ```
-src/app/             pages (Assess, Customer overview, Evals) and the three API routes
+src/app/             pages (Assess, Customer overview, Evals) and the API routes
 src/components/      workbench, route table, output tabs, diagrams
 src/lib/cloudfront/  configuration types, normalizer, managed cache policy table
 src/lib/engine/      rules, verdict validation, plan generator, invariants, pipeline
 src/lib/ai/          AI SDK picker, prompts, schemas, model routing
 src/lib/aws/         read-only CloudFront reader over Vercel OIDC
 src/lib/api/         request handling, testable without a server
-src/lib/vercel/      the sourced capability matrix: the only platform claims the tool may cite
+src/lib/vercel/      the mirror deployer (Vercel REST API)
 src/lib/evals/       scoring
 src/lib/submission/  the pre-submission scanner
-data/scenarios/      the three Northwind tiers and the prompt-injection fixture, with context notes
+data/scenarios/      test and eval fixtures: the three Northwind tiers and the prompt-injection config
 data/keys/           hand-written answer keys for the evals
 data/evals/          committed eval reports
 aws/                 read and trust policies; aws/northwind/ holds what the sandbox script uploads

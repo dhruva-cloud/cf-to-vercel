@@ -3,6 +3,7 @@ import {
   GetCachePolicyCommand,
   GetDistributionCommand,
   GetResponseHeadersPolicyCommand,
+  ListDistributionsCommand,
 } from "@aws-sdk/client-cloudfront";
 import { awsCredentialsProvider } from "@vercel/oidc-aws-credentials-provider";
 import { MANAGED_CACHE_POLICIES } from "../cloudfront/managed-policies";
@@ -14,16 +15,19 @@ import { clean } from "../engine/util";
  *
  *  - No stored AWS keys anywhere: the function exchanges its Vercel OIDC token for short-lived
  *    credentials by assuming a role (see AWS_SETUP.md). The role can only read.
- *  - Only distributions listed in DEMO_DISTRIBUTION_IDS can be read, and the ids are validated
- *    before they reach the AWS SDK.
- *  - Only three calls are made: GetDistribution, GetCachePolicy for custom cache policies only, and
- *    GetResponseHeadersPolicy for the response headers policies the behaviors name.
+ *  - With DEMO_DISTRIBUTION_IDS set, only those distributions can be read. Without it, the tool lists the
+ *    distributions the role can see (ListDistributions) and the role's policy is the only boundary.
+ *    Ids are validated before they reach the AWS SDK either way.
+ *  - Only read calls are made: ListDistributions (without an allowlist), GetDistribution, GetCachePolicy for
+ *    custom cache policies only, and GetResponseHeadersPolicy for the policies the behaviors name.
  *  - AWS error text is never forwarded to the browser; it can contain account ids and ARNs.
  */
 
 /** CloudFront ids are 13-14 upper-case alphanumerics; be a little generous, never permissive. */
 export const DISTRIBUTION_ID = /^[A-Z0-9]{8,20}$/;
 const MAX_CUSTOM_POLICIES = 10;
+/** Most distributions listed when there is no allowlist. */
+const MAX_LISTED = 25;
 const AWS_TIMEOUT_MS = 8_000;
 
 export interface AwsEnv {
@@ -41,7 +45,11 @@ export function readAwsEnv(env: Record<string, string | undefined> = process.env
   return { roleArn, ids };
 }
 
-export const awsConfigured = (e: AwsEnv) => Boolean(e.roleArn) && e.ids.length > 0;
+/** Live reads need only the role. Without an allowlist, the tool lists what the role can see. */
+export const awsConfigured = (e: AwsEnv) => Boolean(e.roleArn);
+
+/** Whether a distribution may be read: on the allowlist when there is one, otherwise any well-formed id. */
+export const distributionAllowed = (e: AwsEnv, id: string) => (e.ids.length ? e.ids.includes(id) : DISTRIBUTION_ID.test(id));
 
 /** The one method of the AWS client this module needs, so tests can supply a fake. */
 export interface CloudFrontLike {
@@ -188,20 +196,49 @@ export interface DistributionList {
   unavailable: { id: string; reason: string }[];
 }
 
+const summaryOf = (id: string, d: Raw, cfg: Raw): DistributionSummary => {
+  const aliases = isObj(cfg.Aliases) && Array.isArray(cfg.Aliases.Items) ? cfg.Aliases.Items.filter((x): x is string => typeof x === "string") : [];
+  return {
+    id,
+    domainName: typeof d.DomainName === "string" ? clean(d.DomainName, 100) : undefined,
+    aliases: aliases.slice(0, 5).map((a) => clean(a, 100)),
+    comment: clean(cfg.Comment, 100),
+  };
+};
+
+/**
+ * Lists the allowlisted distributions, or, with no allowlist, the ones the role can see.
+ * Listing needs cloudfront:ListDistributions; a role without it is told so instead of failing silently.
+ */
 export async function listDistributions(client: CloudFrontLike, ids: string[]): Promise<DistributionList> {
+  if (!ids.length) {
+    try {
+      const out = (await client.send(new ListDistributionsCommand({ MaxItems: MAX_LISTED }), withTimeout())) as {
+        DistributionList?: { Items?: unknown[] };
+      };
+      const items = (out.DistributionList?.Items ?? []).filter(isObj);
+      return {
+        distributions: items
+          .filter((d) => typeof d.Id === "string" && DISTRIBUTION_ID.test(d.Id))
+          .slice(0, MAX_LISTED)
+          // A list item carries Aliases and Comment at the top level, not inside DistributionConfig.
+          .map((d) => summaryOf(d.Id as string, d, d)),
+        unavailable: [],
+      };
+    } catch (e) {
+      const err = e instanceof AwsReadError ? e : mapAwsError(e);
+      if (err.message.startsWith("AWS denied")) {
+        throw new AwsReadError("AWS denied the listing. Allow cloudfront:ListDistributions, or set DEMO_DISTRIBUTION_IDS.", 502);
+      }
+      throw err;
+    }
+  }
   const settled = await Promise.allSettled(
     ids.map(async (id) => {
       const out = (await client.send(new GetDistributionCommand({ Id: id }), withTimeout())) as { Distribution?: Raw };
       const d = out.Distribution;
       if (!isObj(d)) throw new AwsReadError("AWS returned no distribution.", 502);
-      const cfg = isObj(d.DistributionConfig) ? d.DistributionConfig : {};
-      const aliases = isObj(cfg.Aliases) && Array.isArray(cfg.Aliases.Items) ? cfg.Aliases.Items.filter((x): x is string => typeof x === "string") : [];
-      return {
-        id,
-        domainName: typeof d.DomainName === "string" ? d.DomainName : undefined,
-        aliases: aliases.slice(0, 5).map((a) => clean(a, 100)),
-        comment: clean(cfg.Comment, 100),
-      } satisfies DistributionSummary;
+      return summaryOf(id, d, isObj(d.DistributionConfig) ? d.DistributionConfig : {});
     }),
   );
   const out: DistributionList = { distributions: [], unavailable: [] };

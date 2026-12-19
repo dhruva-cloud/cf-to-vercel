@@ -30,7 +30,6 @@ export const SnapshotSchema = z.strictObject({
 
 export const AssessRequestSchema = z.strictObject({
   source: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("scenario"), id: id(60) }),
     z.strictObject({ kind: z.literal("json"), config: z.unknown() }),
     z.strictObject({ kind: z.literal("aws"), distributionId: id(20) }),
   ]),
@@ -44,3 +43,5 @@ export const AssessRequestSchema = z.strictObject({
 });
 
 export type AssessRequest = z.infer<typeof AssessRequestSchema>;
+
+export const DeployRequestSchema = z.strictObject({ distributionId: id(20) });
