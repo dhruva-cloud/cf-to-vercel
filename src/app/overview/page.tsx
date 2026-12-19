@@ -391,15 +391,14 @@ export default async function OverviewPage() {
               {repo ? <a href={repo}>{repo}</a> : <span className="fill">Add the public GitHub URL</span>}
             </dd>
             <dt>Sign-in</dt>
-            <dd>None. The examples are synthetic, so there are no test credentials to share.</dd>
+            <dd>None. The tool reads a sandbox AWS account with synthetic distributions, so there are no test credentials to share.</dd>
           </dl>
           <h3>Five minutes with it</h3>
           <ol>
             <li>
-              Open Assess. The first view is computed from the rules alone. The example list holds the three Northwind
-              tiers: tier 1 is configuration only, tier 2 adds CloudFront Functions and a Lambda@Edge session check, and
-              tier 3 adds origin failover, Origin Shield, signed downloads with a Lambda@Edge watermark and a WAF web ACL,
-              which a rewrite cannot carry over.
+              Open Assess. It opens on Live AWS: it lists the distributions the read-only role can see and assesses the
+              first one from the rules alone. Every run reads the distribution again, so a change made in CloudFront
+              shows on the next run.
             </li>
             <li>
               Press Run assessment. The model reads the context note and settles paths the rules left open. If this
@@ -418,12 +417,13 @@ export default async function OverviewPage() {
               rollout steps update.
             </li>
             <li>
-              Switch from tier 1 to tier 2, then tier 3. The rows each new feature touches move to &ldquo;Needs a
-              decision&rdquo;, each with its reason, and the rows that did not change keep their verdicts.
+              Press Deploy to Vercel. The generated <code>vercel.json</code> goes to production in a separate mirror
+              project that proxies to the same origins. Change the distribution in CloudFront, deploy again, and the
+              mirror&apos;s address shows the change.
             </li>
             <li>
-              Paste your own <code>aws cloudfront get-distribution-config</code> output. Nothing is stored. If Live AWS is
-              enabled, pick one of the three Northwind distributions from the sandbox account instead.
+              Optionally, paste <code>aws cloudfront get-distribution-config</code> output instead. Nothing is stored. A
+              pasted config names its policies without their contents, so a live read is more complete.
             </li>
           </ol>
         </section>

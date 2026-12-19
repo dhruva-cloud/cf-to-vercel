@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { handleAssess, handleListDistributions, handleStatus, type Deps } from "../src/lib/api/assess-handler";
+import { handleAssess, handleDeploy, handleListDistributions, handleStatus, type Deps } from "../src/lib/api/assess-handler";
 import { MAX_BODY_BYTES } from "../src/lib/api/schema";
 import {
   AwsReadError,
   customPolicyIds,
+  distributionAllowed,
   responseHeadersPolicyIds,
   listDistributions,
   mapAwsError,
@@ -15,6 +16,7 @@ import { ModelUnavailableError, type Picker } from "../src/lib/engine/assess";
 import { rulesVerdict } from "../src/lib/engine/verdicts";
 import type { Assessment, PresetId } from "../src/lib/engine/types";
 import { getScenario } from "../src/lib/scenarios";
+import { fingerprintOf, readMirrorEnv } from "../src/lib/vercel/mirror";
 import { CUSTOM_POLICY, smallEstate } from "./helpers";
 
 const ID = "E1ABCDEFGHIJKL";
@@ -55,6 +57,10 @@ function deps(over: Partial<Deps> = {}): Deps {
     picker: () => undefined,
     modelStatus: () => ({ enabled: false, reason: "No AI Gateway credentials in this environment." }),
     classify: async () => [],
+    mirrorEnv: () => ({ project: "cloudfront-mirror" }),
+    fetch: async () => {
+      throw new Error("no network in tests");
+    },
     ...over,
   };
 }
@@ -67,7 +73,7 @@ async function run(body: unknown, d: Deps = deps(), raw?: string) {
   return { res, body: (await res.json()) as { assessment?: Assessment; error?: string } };
 }
 
-const scenarioReq = (extra: Record<string, unknown> = {}) => ({ source: { kind: "scenario", id: "northwind-tier3" }, note: example.note, ...extra });
+const scenarioReq = (extra: Record<string, unknown> = {}) => ({ source: { kind: "json", config: example.config }, note: example.note, ...extra });
 
 describe("POST /api/assess: request validation", () => {
   it("rejects invalid JSON, unknown fields, bad enums and oversized bodies without running anything", async () => {
@@ -82,10 +88,10 @@ describe("POST /api/assess: request validation", () => {
     expect((await handleAssess(declared, deps())).status).toBe(413);
   });
 
-  it("answers 404 for an unknown scenario and 400 with a readable message for a config that is not CloudFront", async () => {
-    expect((await run({ source: { kind: "scenario", id: "nope" } })).res.status).toBe(404);
-    // The prompt-injection fixture is for tests and evals only; the app and the API do not offer it.
-    expect((await run({ source: { kind: "scenario", id: "injection" } })).res.status).toBe(404);
+  it("no longer offers saved examples, and answers 400 with a readable message for a config that is not CloudFront", async () => {
+    // The examples are test and eval fixtures now; the API reads live AWS or a pasted config only.
+    expect((await run({ source: { kind: "scenario", id: "northwind-tier1" } })).res.status).toBe(400);
+    expect((await run({ source: { kind: "scenario", id: "injection" } })).res.status).toBe(400);
     const bad = await run({ source: { kind: "json", config: { hello: "world" } } });
     expect(bad.res.status).toBe(400);
     expect(bad.body.error).toMatch(/No origins found/);
@@ -287,7 +293,7 @@ describe("status and listing endpoints", () => {
   it("status reports model and AWS configuration without leaking values", async () => {
     const res = handleStatus(deps({ modelStatus: () => ({ enabled: true, id: "anthropic/claude-sonnet-5.5" }), awsEnv: () => ({ roleArn: "arn:aws:iam::1:role/x", ids: [ID] }) }));
     const body = await res.json();
-    expect(body).toEqual({ model: { enabled: true, id: "anthropic/claude-sonnet-5.5" }, aws: { configured: true } });
+    expect(body).toEqual({ model: { enabled: true, id: "anthropic/claude-sonnet-5.5" }, aws: { configured: true }, mirror: { configured: false } });
     expect(JSON.stringify(body)).not.toContain("arn:aws");
   });
 
@@ -301,5 +307,157 @@ describe("status and listing endpoints", () => {
     const ok = await (await handleListDistributions(deps({ awsEnv: () => env, awsClient: () => fakeAws().client }))).json();
     expect(ok.available).toBe(true);
     expect(ok.distributions[0].id).toBe(ID);
+  });
+});
+
+describe("live AWS without an allowlist", () => {
+  const env = { roleArn: "arn:aws:iam::111122223333:role/cf-to-vercel-readonly", ids: [] as string[] };
+
+  it("allows any well-formed id when there is no allowlist, and only listed ids when there is one", () => {
+    expect(distributionAllowed(env, ID)).toBe(true);
+    expect(distributionAllowed(env, "x; DROP")).toBe(false);
+    expect(distributionAllowed({ ...env, ids: [ID] }, "E2ZZZZZZZZZZZZ")).toBe(false);
+  });
+
+  it("lists what the role can see with ListDistributions", async () => {
+    const sent: string[] = [];
+    const client: CloudFrontLike = {
+      async send(command) {
+        sent.push((command as { constructor: { name: string } }).constructor.name);
+        return {
+          DistributionList: {
+            Items: [
+              { Id: ID, DomainName: "d1.cloudfront.net", Aliases: { Quantity: 0 }, Comment: "store" },
+              { Id: "not valid!", DomainName: "x" },
+            ],
+          },
+        };
+      },
+    };
+    const res = await (await handleListDistributions(deps({ awsEnv: () => env, awsClient: () => client }))).json();
+    expect(sent).toEqual(["ListDistributionsCommand"]);
+    expect(res.distributions).toEqual([{ id: ID, domainName: "d1.cloudfront.net", aliases: [], comment: "store" }]);
+  });
+
+  it("says which permission is missing when the role may not list", async () => {
+    const denied: CloudFrontLike = {
+      async send() {
+        throw Object.assign(new Error("arn:aws:iam::111122223333:role/x"), { name: "AccessDenied" });
+      },
+    };
+    const res = await (await handleListDistributions(deps({ awsEnv: () => env, awsClient: () => denied }))).json();
+    expect(res.available).toBe(false);
+    expect(res.reason).toMatch(/ListDistributions/);
+    expect(JSON.stringify(res)).not.toContain("111122223333");
+  });
+
+  it("reads a distribution that is not on any allowlist", async () => {
+    const { res } = await run({ source: { kind: "aws", distributionId: ID } }, deps({ awsEnv: () => env, awsClient: () => fakeAws().client }));
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("POST /api/deploy: the mirror project", () => {
+  const env = { roleArn: "arn:aws:iam::111122223333:role/cf-to-vercel-readonly", ids: [ID] };
+  const mirror = { token: "test-token", team: "team_abc", project: "cloudfront-mirror" };
+  const deployReq = (body: unknown) => new Request("http://localhost/api/deploy", { method: "POST", body: JSON.stringify(body) });
+
+  /** A fake Vercel API. `existing` is the fingerprint the live production deployment carries, if any. */
+  function fakeVercel(opts: { project?: boolean; existing?: string; status?: number } = {}) {
+    const calls: { method: string; url: string; body?: Record<string, unknown> }[] = [];
+    let created = opts.project ?? true;
+    const fetch = async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+      calls.push({ method, url, body });
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer test-token");
+      if (opts.status) return Response.json({ error: { message: "secret detail team_abc" } }, { status: opts.status });
+      const project = { id: "prj_1", name: "cloudfront-mirror", targets: { production: { alias: ["cloudfront-mirror.vercel.app"] } } };
+      if (url.includes("/v9/projects/")) return created ? Response.json(project) : Response.json({}, { status: 404 });
+      if (url.includes("/v11/projects")) {
+        created = true;
+        return Response.json(project);
+      }
+      if (url.includes("/v6/deployments")) {
+        return Response.json({ deployments: opts.existing ? [{ meta: { cfVercelJson: opts.existing } }] : [] });
+      }
+      if (url.includes("/v13/deployments")) return Response.json({ id: "dpl_1", inspectorUrl: "https://vercel.com/x/y/z" });
+      throw new Error("unexpected " + url);
+    };
+    return { fetch, calls };
+  }
+
+  const tier1 = getScenario("northwind-tier1")!;
+  const tier1Aws = () =>
+    fakeAws({
+      config: (tier1.config as { DistributionConfig: unknown }).DistributionConfig,
+      headers: tier1.resolved!.responseHeadersPolicies as Record<string, unknown>,
+    }).client;
+
+  async function deploy(body: unknown, over: Partial<Deps>) {
+    const res = await handleDeploy(deployReq(body), deps({ awsEnv: () => env, awsClient: tier1Aws, mirrorEnv: () => mirror, ...over }));
+    return { res, body: await res.json() };
+  }
+
+  it("is unavailable without a token, and refuses ids outside the allowlist", async () => {
+    expect((await deploy({ distributionId: ID }, { mirrorEnv: () => ({ project: "cloudfront-mirror" }) })).res.status).toBe(503);
+    expect((await deploy({ distributionId: "E2ZZZZZZZZZZZZ" }, { fetch: fakeVercel().fetch })).res.status).toBe(403);
+    expect((await deploy({ distributionId: ID, extra: 1 }, {})).res.status).toBe(400);
+  });
+
+  it("creates the project on first use and deploys vercel.json alone to production", async () => {
+    const v = fakeVercel({ project: false });
+    const { res, body } = await deploy({ distributionId: ID }, { fetch: v.fetch });
+    expect(res.status).toBe(200);
+    expect(body.mirror).toMatchObject({ status: "deployed", url: "https://cloudfront-mirror.vercel.app", inspectorUrl: "https://vercel.com/x/y/z" });
+    expect(v.calls.some((c) => c.method === "POST" && c.url.includes("/v11/projects"))).toBe(true);
+    const dep = v.calls.find((c) => c.url.includes("/v13/deployments"))!;
+    expect(dep.url).toContain("teamId=team_abc");
+    expect(dep.body).toMatchObject({ target: "production", project: "prj_1" });
+    const files = dep.body!.files as { file: string; data: string }[];
+    expect(files.map((f) => f.file)).toEqual(["vercel.json"]);
+    const served = JSON.parse(Buffer.from(files[0].data, "base64").toString());
+    expect(served.rewrites).toHaveLength(6);
+    expect((dep.body!.meta as Record<string, string>).cfVercelJson).toBe(body.mirror.fingerprint);
+  });
+
+  it("deploys nothing when production already serves the same vercel.json", async () => {
+    const first = await deploy({ distributionId: ID }, { fetch: fakeVercel().fetch });
+    const v = fakeVercel({ existing: first.body.mirror.fingerprint });
+    const { body } = await deploy({ distributionId: ID }, { fetch: v.fetch });
+    expect(body.mirror.status).toBe("unchanged");
+    expect(v.calls.some((c) => c.url.includes("/v13/deployments"))).toBe(false);
+  });
+
+  it("deploys again when the distribution changed", async () => {
+    const v = fakeVercel({ existing: fingerprintOf("an older vercel.json") });
+    const { body } = await deploy({ distributionId: ID }, { fetch: v.fetch });
+    expect(body.mirror.status).toBe("deployed");
+  });
+
+  it("refuses to deploy over this tool's own project, found by id or by production host", async () => {
+    for (const self of [{ selfProjectId: "prj_1" }, { selfHost: "cloudfront-mirror.vercel.app" }]) {
+      const v = fakeVercel();
+      const { res, body } = await deploy({ distributionId: ID }, { fetch: v.fetch, mirrorEnv: () => ({ ...mirror, ...self }) });
+      expect(res.status).toBe(409);
+      expect(body.error).toMatch(/own project/);
+      expect(v.calls.some((c) => c.url.includes("/v13/deployments"))).toBe(false);
+    }
+    expect(readMirrorEnv({ VERCEL_PROJECT_ID: "prj_9", VERCEL_PROJECT_PRODUCTION_URL: "CF-To-Vercel.vercel.app" })).toMatchObject({
+      selfProjectId: "prj_9",
+      selfHost: "cf-to-vercel.vercel.app",
+    });
+  });
+
+  it("never forwards Vercel's error text", async () => {
+    const { res, body } = await deploy({ distributionId: ID }, { fetch: fakeVercel({ status: 403 }).fetch });
+    expect(res.status).toBe(502);
+    expect(body.error).toMatch(/refused the token/);
+    expect(JSON.stringify(body)).not.toContain("secret detail");
+  });
+
+  it("reads its settings safely: a bad project name falls back to the default", () => {
+    expect(readMirrorEnv({ MIRROR_VERCEL_TOKEN: " t ", MIRROR_PROJECT: "../evil" })).toEqual({ token: "t", team: undefined, project: "cloudfront-mirror" });
+    expect(readMirrorEnv({ MIRROR_PROJECT: "My-Mirror", MIRROR_VERCEL_TEAM: "newbee7" })).toMatchObject({ project: "my-mirror", team: "newbee7" });
   });
 });
