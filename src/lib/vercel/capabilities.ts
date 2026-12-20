@@ -159,6 +159,13 @@ export const CAPABILITIES: Capability[] = [
     verified: D,
   },
   {
+    id: "middleware.routing",
+    claim:
+      "Vercel Routing Middleware works with any framework: a middleware.js or middleware.ts file at the project root runs before the CDN cache, on the Node.js runtime by default. It can answer a request itself or continue with next(), which can replace the request headers sent onward. Without a matcher it runs on every request, and each run is billed as Fluid compute.",
+    source: "https://vercel.com/docs/routing-middleware",
+    verified: "2026-12-19",
+  },
+  {
     id: "edge.routing-middleware",
     claim:
       "In Next.js 16 the former middleware file is named proxy.ts; request-time logic that lived in an edge function can be re-implemented there.",

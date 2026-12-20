@@ -80,6 +80,25 @@ The origin secret header snippet needs a `routes` transform. The capability matr
 
 CloudFront's `/api/*` does not match `/api`. Vercel's `/api/:path*` likely matches `/api` as well. The tool says so as a to-do ("test both `/api` and `/api/`") rather than as a fact, because the Vercel side was not tested.
 
+Case differs too. CloudFront's patterns are case-sensitive. Vercel matched `/IMG/x.png` and `/Img/x.png` to the `/img/:path*` rewrite on the deployed mirror, checked with `npm run parity` on 2026-12-19. The rewrite's literal `/img/` destination then sent them to the origin in lowercase, where CloudFront sent them, through the default behavior, unchanged. The generated middleware corrects this on the paths it runs a function on: when an earlier behavior matches once case is ignored, it sends the request to the origin CloudFront chose. Elsewhere the difference remains.
+
+### A CloudFront Function runs unchanged as middleware; it is not translated
+
+On a live read the tool fetches the published (LIVE) code of each viewer-request CloudFront Function and checks that it can run as it is. If it can, `middleware.js` runs that code unchanged inside an adapter. The adapter gives the function the event CloudFront would give it, with the raw path and query string, lowercase headers, cookies apart and the viewer's IP. It turns a returned response into a Vercel response, with the behavior's response headers policy added as CloudFront adds it. A returned request becomes `next()`, or a rewrite to the behavior's origin when the function changed the URI. The middleware holds the distribution's behaviors in CloudFront's order and runs a function only on paths whose first matching behavior has it, as CloudFront does. A path whose functions are all carried this way is judged by its origin, so it is normally proxied instead of waiting for a decision.
+
+Why not translate the function into `vercel.json` rules or new middleware code, by hand-written rules or by the model: a translation can differ in exactly the edge cases such functions exist for. CloudFront's query string is raw, a repeated name keeps its first value, and patterns are case-sensitive. A translation would also have to be proven equivalent. Running the same code keeps the function the one source of truth: change it in CloudFront, publish, deploy again. The model never sees the code. The row's facts say only whether the code was read and whether it can run, in sentences the tool writes.
+
+Why Routing Middleware and not Next.js `proxy.ts`: the mirror project has no framework, and Routing Middleware works in any project. `@vercel/functions` is pinned so a redeploy installs what was tested.
+
+What it costs:
+- The middleware runs on every request to the project and is billed as function usage.
+- On Vercel the code runs as Node.js, without CloudFront's sandbox (about 1 ms of compute, 10 KB of code, no network access). Whoever can publish the function can change what the middleware does.
+- Code that holds anything credential-shaped is set aside whole: it is not shown, carried or deployed.
+- Vercel answers `//path` with its own 308 before middleware runs, and resolves `..` segments.
+- A viewer-response function, Lambda@Edge or KeyValueStore keeps its path a decision.
+
+The tests compare the generated middleware with what CloudFront answered for 30 recorded paths, and `npm run parity` compares a real deployment with CloudFront.
+
 ### A response headers policy becomes `headers` entries only on proxied paths
 
 A CloudFront distribution holds only the id of a response headers policy, so the tool needs the policy's contents to translate it. When the contents are supplied (the saved Northwind examples carry them), a proxied row gets the policy's headers in the generated `headers`, merged by path and checked for valid names and values. Anything the tool cannot translate (cross-origin rules, removed headers, an XSS-protection setting, server timing, and headers that CloudFront sets only when the origin sent none) is reported as a to-do and not guessed. A path that moves into the Vercel app gets a to-do to set the same headers there, and a path waiting for a decision emits nothing yet. Headers that the catch-all entry already carries are left out of narrower entries, and the file notes that a catch-all entry matches every path.
@@ -143,12 +162,13 @@ A verdict is unsafe when it is decisive (not `decide`) and is not on the key's a
 - **Workflows.** Nothing in an assessment must outlive a request or wait for a person.
 - **Storage.** The tool keeps nothing between visits.
 - **Applying the plan.** The tool stops at text. An agent that applied changes would need approvals, audit and rollback, which is a different project.
-- **Reading edge function code.** The configuration does not contain it, so rows with edge logic are sent to a person, with "keep it on CloudFront" suggested. Northwind tier 2 shows this on three paths.
+- **Translating edge function code.** A viewer-request CloudFront Function read live runs unchanged as middleware (see "What the tool emits"). Anything else with edge logic goes to a person, with "keep it on CloudFront" suggested: pasted configs (the code is not in them), Lambda@Edge, viewer-response functions and KeyValueStore. Northwind tier 2 shows this on three paths.
 
 ## If there were another week
 
 - Run the model evaluation, read every row where the model and the rules disagree, and write down who was right.
 - Replace the circular part of the evaluation with estates written by someone else.
 - Add a read-only MCP endpoint over the same engine, so an agent can call "analyze this distribution". It is a thin layer on the existing code and was left out to keep the demo to one idea.
-- Accept pasted edge function code and compare it with the rows that depend on it. Northwind tier 2 is the test case: translate its two CloudFront Functions into a `proxy.ts` and check both against the same list of sample requests.
+- Run viewer-response CloudFront Functions in the middleware too, on the response, so Northwind tier 2's page paths can be carried. Check them with `npm run parity` the same way.
+- Match `vercel.json` paths with CloudFront's case-sensitivity everywhere, not only on the paths the middleware runs on, for example with a capture group that keeps the path's case in the destination.
 - Read response headers policies on a live distribution (`GetResponseHeadersPolicy`, a third action for the read-only role), so the headers stop being a to-do.

@@ -22,6 +22,12 @@
       "Effect": "Allow",
       "Action": "cloudfront:GetResponseHeadersPolicy",
       "Resource": "arn:aws:cloudfront::<AWS_ACCOUNT_ID>:response-headers-policy/*"
+    },
+    {
+      "Sid": "ReadCloudFrontFunctionCodeForMiddleware",
+      "Effect": "Allow",
+      "Action": "cloudfront:GetFunction",
+      "Resource": "arn:aws:cloudfront::<AWS_ACCOUNT_ID>:function/*"
     }
   ]
 }

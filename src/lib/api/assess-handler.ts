@@ -100,6 +100,7 @@ export async function handleAssess(req: Request, deps: Deps): Promise<Response> 
       overrides: body.overrides,
       resolvedCachePolicies: live?.resolvedCachePolicies,
       resolvedResponseHeadersPolicies: live?.resolvedResponseHeadersPolicies,
+      resolvedFunctions: live?.resolvedFunctions,
       distributionMeta: live ? { id: live.id, domainName: live.domainName } : undefined,
       unmappedConstraints: unmapped,
       rulesOnlyReason: modelOn ? undefined : rulesOnlyReason,
@@ -156,6 +157,7 @@ export async function handleDeploy(req: Request, deps: Deps): Promise<Response> 
       note: "",
       resolvedCachePolicies: live.resolvedCachePolicies,
       resolvedResponseHeadersPolicies: live.resolvedResponseHeadersPolicies,
+      resolvedFunctions: live.resolvedFunctions,
       distributionMeta: { id: live.id, domainName: live.domainName },
       rulesOnlyReason: "Deployments use the rules alone.",
     });
@@ -165,7 +167,8 @@ export async function handleDeploy(req: Request, deps: Deps): Promise<Response> 
       return fail(422, "Not deployed: this distribution produces no rewrites or redirects, so the mirror would serve nothing.");
     }
 
-    const mirror = await deployMirror({ env: mirrorEnv, fetch: deps.fetch, vercelJsonText: a.plan.vercelJsonText, distributionId: live.id });
+    const files = [{ path: "vercel.json", content: a.plan.vercelJsonText }, ...(a.plan.middleware?.files ?? [])];
+    const mirror = await deployMirror({ env: mirrorEnv, fetch: deps.fetch, files, distributionId: live.id });
     return json({ mirror, undecided: a.plan.decisions.map((d) => d.pattern), todos: a.plan.todos.length } satisfies DeployResponse);
   } catch (e) {
     if (e instanceof ConfigError) return fail(400, clean(e.message, 300));

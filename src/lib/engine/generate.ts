@@ -1,11 +1,13 @@
 import type { Behavior, Distribution, Origin, OriginKind } from "../cloudfront/types";
 import { vercelRegionFor } from "../vercel/regions";
+import { buildMiddleware, type MiddlewareBehavior } from "./middleware";
 import { buildDestination, isSafeHost, translatePattern, type TranslatedPattern } from "./patterns";
-import { defaultOptionFor } from "./rules";
+import { defaultOptionFor, runsAsMiddleware } from "./rules";
 import type {
   ControlItem,
   DecisionItem,
   FirewallSpec,
+  MiddlewarePlan,
   MoveItem,
   OptionId,
   Plan,
@@ -187,6 +189,8 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
   const proxiedByOrigin = new Map<string, TranslatedPattern[]>();
   const hostnames = new Set<string>();
   const regions: string[] = [];
+  /** Behaviors whose CloudFront Function the middleware runs, with the origin a changed URI goes to. */
+  const carried = new Map<string, { fn: string; origin?: string }>();
   const base = baseDomain(dist.aliases);
   const domain = base ?? "example.com";
 
@@ -223,6 +227,18 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
     const t = translatePattern(row.pattern);
     const option = v.option ?? defaultOptionFor(row, v.treatment);
     for (const r of v.risks) addRisk(row, r);
+
+    // A carried function keeps running in front of the path, whether Vercel proxies it or the app now serves it.
+    if (runsAsMiddleware(b) && (v.treatment === "proxied" || v.treatment === "moves")) {
+      let originBase: string | undefined;
+      if (v.treatment === "proxied") {
+        const viaCf = option === "via-cloudfront-host";
+        const target: Origin = viaCf ? { ...origin, path: "", protocolPolicy: "https-only", kind: "custom-http" } : origin;
+        const host = viaCf ? (dist.domainName ?? PLACEHOLDER_HOST) : undefined;
+        originBase = buildDestination(target, { source: "/", destPath: "", kind: "exact" }, host) ?? undefined;
+      }
+      carried.set(b.id, { fn: b.edgeFunctions[0].name, origin: originBase });
+    }
 
     switch (v.treatment) {
       case "proxied": {
@@ -487,6 +503,8 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
   if (redirects.length) json.redirects = redirects;
   if (headerEntries.length) json.headers = headerEntries;
 
+  const middleware = carried.size ? buildMiddlewarePlan(dist, carried) : undefined;
+
   const rollout = buildRollout({
     dist,
     rewrites,
@@ -495,11 +513,13 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
     hostnames: [...hostnames],
     decisions: decisions.length,
     retired: retiredOrigins,
+    middleware,
   });
 
   return {
     vercelJson: json,
     vercelJsonText: JSON.stringify(json, null, 2),
+    ...(middleware ? { middleware } : {}),
     firewall,
     snippets,
     stays,
@@ -516,6 +536,33 @@ export function buildPlan(dist: Distribution, rows: Row[], verdicts: Verdict[]):
   };
 }
 
+/** The middleware files and what to say about them. Behaviors keep CloudFront's order: the first match wins. */
+function buildMiddlewarePlan(dist: Distribution, carried: Map<string, { fn: string; origin?: string }>): MiddlewarePlan {
+  const functions: Record<string, string> = {};
+  const behaviors: MiddlewareBehavior[] = dist.behaviors.map((b) => {
+    const c = carried.get(b.id);
+    const f = b.edgeFunctions[0];
+    if (!c || !f?.code?.text) return { pattern: b.pattern };
+    functions[f.name] = f.code.text;
+    return { pattern: b.pattern, fn: f.name, origin: c.origin, headers: b.responseHeaders?.headers ?? [] };
+  });
+  const names = Object.keys(functions);
+  const patterns = behaviors.filter((b) => b.fn).map((b) => b.pattern);
+  const list = (xs: string[]) => xs.map((x) => `"${x}"`).join(", ");
+  return {
+    files: buildMiddleware({ distributionId: dist.id, domainName: dist.domainName, behaviors, functions }),
+    patterns,
+    functions: names,
+    notes: [
+      `middleware.js runs the CloudFront Function ${list(names)} on ${list(patterns)} before Vercel serves the request. It gives the function the event CloudFront would give it and turns the function's answer into a Vercel response. When the function lets a request through, vercel.json handles it as before.`,
+      "The code was read from CloudFront's LIVE stage when this assessment ran. After you publish a change in CloudFront, assess again or deploy again to pick it up.",
+      'Put middleware.js and package.json in the root of the Vercel project. package.json installs @vercel/functions and sets "type": "module", which Vercel needs for middleware in a project without a framework.',
+      "Known differences: Vercel answers a path with repeated slashes (//tents) with its own 308 redirect to the merged path before the middleware runs, where CloudFront runs the function on it. Vercel resolves . and .. path segments before the middleware runs (browsers do this before sending anyway). CloudFront's limits on a function (about 1 ms of compute, 10 KB of code, no network access) do not apply: on Vercel the code runs with the middleware's Node.js access, so treat publishing the function in CloudFront like deploying the Vercel project. CloudFront-only request headers are not added, except the viewer location headers (cloudfront-viewer-country and similar), which are filled from Vercel's x-vercel-ip-* headers when the function reads them.",
+      "Vercel matches vercel.json's paths without regard to case, while CloudFront's path patterns are case-sensitive. So when the function lets a request through and an earlier behavior's pattern matches it once case is ignored (/IMG/x.png against /img/*), the middleware sends the request to the origin CloudFront would use instead of handing it to vercel.json.",
+    ],
+  };
+}
+
 function buildRollout(a: {
   dist: Distribution;
   rewrites: RewriteEntry[];
@@ -524,6 +571,7 @@ function buildRollout(a: {
   hostnames: string[];
   decisions: number;
   retired: string[];
+  middleware?: MiddlewarePlan;
 }): RolloutStep[] {
   const steps: RolloutStep[] = [];
   steps.push({
@@ -538,6 +586,14 @@ function buildRollout(a: {
       title: "Compare every proxied path against production",
       detail: `For each rewrite, request the same path on the Preview and on today's CloudFront hostname and compare status, key response headers and a body hash. Start with: curl -sI https://<preview>${first}`,
       capabilityIds: ["rewrite.external-origin"],
+    });
+  }
+  if (a.middleware) {
+    const fns = a.middleware.functions.map((f) => `"${f}"`).join(", ");
+    steps.push({
+      title: "Check the middleware against CloudFront",
+      detail: `Deploy middleware.js and package.json with the Preview. Request the paths ${fns} handles on both the Preview and CloudFront, including paths it redirects and paths it should leave alone, and compare status codes and Location headers. The middleware runs the code CloudFront has published (LIVE), so publish a change there before generating again.`,
+      capabilityIds: ["middleware.routing"],
     });
   }
   if (a.snippets.length) {

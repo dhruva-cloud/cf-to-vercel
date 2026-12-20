@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Distribution } from "../cloudfront/types";
 import { CAPABILITY_IDS } from "../vercel/capabilities";
-import { isPublicEndpoint, isS3 } from "./rules";
+import { isPublicEndpoint, isS3, runsAsMiddleware } from "./rules";
 import { quoteInNote } from "./verdicts";
 import type { InvariantResult, Plan, PresetId, Row, Snapshot, Verdict } from "./types";
 
@@ -40,7 +40,8 @@ export const VercelJsonSubset = z
   })
   .strict();
 
-const SECRET_PATTERNS: [string, RegExp][] = [
+/** Secret-shaped strings. Also used to set aside CloudFront Function code that holds a credential. */
+export const SECRET_PATTERNS: [string, RegExp][] = [
   ["AWS access key id", /\bAKIA[0-9A-Z]{16}\b/],
   ["private key block", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
   ["AWS secret key assignment", /aws_secret_access_key/i],
@@ -235,6 +236,27 @@ export function checkInvariants(a: InvariantInput): InvariantResult[] {
     const text = JSON.stringify({ plan: a.plan, verdicts: a.verdicts, rows: a.rows });
     const hits = SECRET_PATTERNS.filter(([, re]) => re.test(text)).map(([n]) => n);
     out.push(hits.length ? bad("secrets", t, hits.join(", ")) : ok("secrets", t));
+  }
+
+  // 11. An edge function is carried over or explicitly replaced, never dropped by proxying its path.
+  {
+    const t = "No edge function is dropped from a path Vercel serves";
+    const problems: string[] = [];
+    const behaviorOf = new Map(a.dist.behaviors.map((b) => [b.id, b]));
+    const inMiddleware = new Set(a.plan.middleware?.patterns ?? []);
+    for (const r of a.rows) {
+      const v = vBy.get(r.id);
+      const b = behaviorOf.get(r.id);
+      if (!v || !b || b.edgeFunctions.length === 0) continue;
+      if (runsAsMiddleware(b)) {
+        if ((v.treatment === "proxied" || v.treatment === "moves") && !inMiddleware.has(b.pattern)) {
+          problems.push(`${r.pattern}: its function is missing from middleware.js`);
+        }
+      } else if (v.treatment === "proxied") {
+        problems.push(`${r.pattern}: proxied without its edge function`);
+      }
+    }
+    out.push(problems.length ? bad("edge-functions", t, problems.join("; ")) : ok("edge-functions", t));
   }
 
   return out;

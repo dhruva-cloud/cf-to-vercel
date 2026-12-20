@@ -4,7 +4,7 @@ import { useId, useRef, useState, type KeyboardEvent } from "react";
 import type { Assessment } from "@/lib/engine/types";
 import { CodeBox } from "./CodeBox";
 
-type TabId = "json" | "firewall" | "places" | "caching" | "todo" | "rollout" | "reference";
+type TabId = "json" | "middleware" | "firewall" | "places" | "caching" | "todo" | "rollout" | "reference";
 
 const WHERE_LABEL = { firewall: "Firewall", todo: "Manual step", dns: "DNS change" } as const;
 
@@ -12,7 +12,9 @@ const WHERE_LABEL = { firewall: "Firewall", todo: "Manual step", dns: "DNS chang
 export function Outputs({ assessment }: { assessment: Assessment }) {
   const { plan, dist } = assessment;
   const uid = useId();
-  const [active, setActive] = useState<TabId>("json");
+  const [chosen, setActive] = useState<TabId>("json");
+  // The middleware tab exists only when a CloudFront Function is carried over.
+  const active: TabId = chosen === "middleware" && !plan.middleware ? "json" : chosen;
   const buttons = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
 
   const firewallControls = plan.controls.filter((c) => c.where === "firewall");
@@ -21,6 +23,7 @@ export function Outputs({ assessment }: { assessment: Assessment }) {
 
   const tabs: { id: TabId; label: string; n: number }[] = [
     { id: "json", label: "vercel.json", n: 0 },
+    ...(plan.middleware ? [{ id: "middleware" as const, label: "middleware.js", n: plan.middleware.functions.length }] : []),
     { id: "firewall", label: "Firewall", n: plan.firewall.length + firewallControls.length },
     { id: "places", label: "Moves and stays", n: plan.moves.length + plan.stays.length + plan.decisions.length },
     { id: "caching", label: "Caching", n: plan.ttl.length },
@@ -92,6 +95,31 @@ export function Outputs({ assessment }: { assessment: Assessment }) {
                 </ul>
               </div>
             ) : null}
+          </>
+        ) : null}
+
+        {active === "middleware" && plan.middleware ? (
+          <>
+            <p className="hint" style={{ maxWidth: "70ch" }}>
+              Save these two files in the root of the Vercel project, next to <code>vercel.json</code>. The middleware runs
+              the CloudFront Function unchanged before Vercel serves the request.
+            </p>
+            {plan.middleware.files.map((f) => (
+              <div key={f.path}>
+                <p className="subhead">
+                  <code>{f.path}</code>
+                </p>
+                <CodeBox text={f.content} label={f.path} />
+              </div>
+            ))}
+            <div>
+              <p className="subhead">Notes on the middleware</p>
+              <ul className="plain-list">
+                {plan.middleware.notes.map((n, i) => (
+                  <li key={`${i}-${n}`}>{n}</li>
+                ))}
+              </ul>
+            </div>
           </>
         ) : null}
 

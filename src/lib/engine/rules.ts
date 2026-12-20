@@ -1,4 +1,4 @@
-import type { Behavior, Distribution, Origin, OriginKind, ResponseHeadersInfo } from "../cloudfront/types";
+import type { Behavior, Distribution, EdgeFunction, Origin, OriginKind, ResponseHeadersInfo } from "../cloudfront/types";
 import { hashString, translatePattern } from "./patterns";
 import { clean } from "./util";
 import type { OptionDef, OptionId, PresetId, Row, Treatment } from "./types";
@@ -13,7 +13,9 @@ import type { OptionDef, OptionId, PresetId, Row, Treatment } from "./types";
  *  2. A model may always escalate to `decide`. It may only choose another treatment
  *     than the rules default when it can quote the user's own context note (see validate.ts).
  *  3. Anything that silently drops access control (edge functions, signed content,
- *     private origins) can never be proxied or moved by an automatic pick.
+ *     private origins) can never be proxied or moved by an automatic pick. The one exception is a
+ *     viewer-request CloudFront Function whose code was read and can run unchanged as Vercel
+ *     middleware: it is carried over, not dropped (see runsAsMiddleware and invariant 11).
  */
 
 export const KIND_LABEL: Record<OriginKind, string> = {
@@ -156,6 +158,24 @@ const headersFact = (h: ResponseHeadersInfo): string => {
 
 type Draft = Omit<Row, "hash" | "because" | "locked">;
 
+/** A function whose code was read and can run unchanged in the generated middleware. */
+const carried = (f: EdgeFunction) =>
+  f.kind === "cloudfront-function" && f.eventType === "viewer-request" && f.code?.text !== undefined && f.code.problems.length === 0;
+
+/**
+ * True when every edge function on the path is carried over as Vercel middleware, so the path can be
+ * judged by its origin like any other. One function that cannot be carried keeps the whole path a decision.
+ */
+export const runsAsMiddleware = (b: Behavior): boolean => b.edgeFunctions.length > 0 && b.edgeFunctions.every(carried);
+
+/** What the tool knows about a function's code, for the row's facts. Never quotes the code. */
+function codeFact(f: EdgeFunction): string {
+  if (!f.code) return "its code is not in the config";
+  if (f.code.text === undefined) return `its code is not available: ${clean(f.code.problems[0] ?? "no reason given", 160)}`;
+  if (f.code.problems.length) return `its code was read from AWS but cannot run unchanged on Vercel: ${clean(f.code.problems[0], 160)}`;
+  return "its code was read from AWS and runs unchanged as Vercel Routing Middleware";
+}
+
 function analyzeKind(b: Behavior, o: Origin): Draft {
   const facts: string[] = [
     `Origin "${clean(o.id, 40)}" is a ${KIND_LABEL[o.kind]}${o.awsRegion ? ` in ${o.awsRegion}` : ""}`,
@@ -172,7 +192,7 @@ function analyzeKind(b: Behavior, o: Origin): Draft {
   if (b.responseHeaders) facts.push(headersFact(b.responseHeaders));
   if (b.signed) facts.push("Viewers present signed URLs or cookies (trusted key groups or signers)");
   for (const f of b.edgeFunctions) {
-    facts.push(`Edge function "${clean(f.name, 48)}" (${f.kind}, ${clean(f.eventType, 20)}); its code is not in the config`);
+    facts.push(`Edge function "${clean(f.name, 48)}" (${f.kind}, ${clean(f.eventType, 20)}); ${codeFact(f)}`);
   }
   facts.push(ttlText(b));
   const writes = b.allowedMethods.filter((m) => !["GET", "HEAD", "OPTIONS"].includes(m));
@@ -193,15 +213,25 @@ function analyzeKind(b: Behavior, o: Origin): Draft {
 
   const common = { id: b.id, pattern: b.pattern, originId: o.id, originKind: o.kind, facts, flags };
 
-  // 1. Edge functions: dropping one silently removes whatever it enforces.
-  if (b.edgeFunctions.length > 0) {
+  // 1. Edge functions: dropping one silently removes whatever it enforces. A function carried over as
+  //    middleware is not dropped, so such a path falls through to the origin rules below.
+  if (b.edgeFunctions.length > 0 && !runsAsMiddleware(b)) {
     const onlyViewerCf = b.edgeFunctions.every(
       (f) => f.kind === "cloudfront-function" && f.eventType === "viewer-request",
     );
-    const risks = [
-      "The edge function's code is not in the distribution config, so this tool cannot see what it enforces.",
-      "Moving the path without replacing the function would silently remove that behavior.",
-    ];
+    const risks: string[] = [];
+    if (b.edgeFunctions.some((f) => !f.code || f.code.text === undefined)) {
+      risks.push("The edge function's code is not in the distribution config, so this tool cannot see what it enforces.");
+    }
+    for (const f of b.edgeFunctions) {
+      if (f.code?.text !== undefined && f.code.problems.length) {
+        risks.push(`The code of "${clean(f.name, 48)}" was read, but it cannot run unchanged as Vercel middleware: ${clean(f.code.problems[0], 160)}`);
+      }
+    }
+    if (b.edgeFunctions.some((f) => f.code?.text !== undefined) && !onlyViewerCf) {
+      risks.push("Only viewer-request CloudFront Functions can run as Vercel middleware; a viewer-response function or Lambda@Edge has to be rebuilt by hand.");
+    }
+    risks.push("Moving the path without replacing the function would silently remove that behavior.");
     if (b.edgeFunctions.some((f) => f.kind === "lambda-edge")) {
       risks.push("Lambda@Edge logic cannot be expressed as a Firewall rule.");
     }
@@ -341,6 +371,13 @@ function analyzeBase(b: Behavior, o: Origin): Draft {
     );
   }
 
+  if (runsAsMiddleware(b)) {
+    const names = b.edgeFunctions.map((f) => `"${clean(f.name, 48)}"`).join(", ");
+    risks.push(
+      `The CloudFront Function ${names} runs unchanged in the generated Vercel middleware (middleware.js), on every request to the project. There it runs as Node.js code without CloudFront's sandbox (about 1 ms of compute, 10 KB of code, no network access), so whoever can publish the function can change what the middleware does.`,
+    );
+  }
+
   if (b.failover) {
     const rest = b.failover.members.slice(1).map((m) => `"${clean(m, 40)}"`).join(", ") || "another origin";
     risks.push(
@@ -359,7 +396,11 @@ function analyzeBase(b: Behavior, o: Origin): Draft {
     );
   }
 
-  return { ...out, risks };
+  // Added last, because the failover rule above rebuilds the draft from the origin branch. It goes second, after the
+  // origin's own capability, because a verdict cites only the first few.
+  const [first, ...rest] = out.capabilityIds;
+  const capabilityIds = runsAsMiddleware(b) ? [...(first ? [first] : []), "middleware.routing", ...rest] : out.capabilityIds;
+  return { ...out, risks, capabilityIds };
 }
 
 /** Applies constraint presets to a draft row. Locks fix the treatment; narrowing removes options. */

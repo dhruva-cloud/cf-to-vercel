@@ -11,7 +11,8 @@
     "typecheck": "next typegen && tsc --noEmit",
     "evals": "tsx scripts/evals.ts",
     "check-submission": "tsx scripts/check-submission.ts",
-    "aws:northwind": "tsx scripts/aws-northwind.ts"
+    "aws:northwind": "tsx scripts/aws-northwind.ts",
+    "parity": "tsx scripts/parity.ts"
   },
   "dependencies": {
     "@aws-sdk/client-cloudfront": "^3.1188.0",

@@ -36,7 +36,7 @@ interface Status {
 }
 
 interface DeployResult {
-  mirror: { status: "deployed" | "unchanged"; project: string; url: string; inspectorUrl?: string; fingerprint: string };
+  mirror: { status: "deployed" | "unchanged"; project: string; url: string; inspectorUrl?: string; fingerprint: string; files: string[] };
   undecided: string[];
   todos: number;
 }
@@ -452,7 +452,7 @@ export function Workbench() {
               {deployed?.ok ? (
                 <p className="hint">
                   {deployed.result.mirror.status === "deployed"
-                    ? "Deployed. It is live in about a minute at "
+                    ? `Deployed ${deployed.result.mirror.files.join(", ")}. It is live in about a minute at `
                     : "No change since the last deployment. Live at "}
                   <a href={deployed.result.mirror.url} target="_blank" rel="noreferrer">
                     {deployed.result.mirror.url.replace(/^https:\/\//, "")}

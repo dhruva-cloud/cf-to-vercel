@@ -15,8 +15,13 @@ describe("aws/read-policy.example.json", () => {
   const policy = read("read-policy.example.json") as { Statement: { Effect: string; Action: string | string[]; Resource: string | string[] }[] };
   const actions = policy.Statement.flatMap((s) => (Array.isArray(s.Action) ? s.Action : [s.Action]));
 
-  it("allows exactly three read actions and nothing else", () => {
-    expect(actions.sort()).toEqual(["cloudfront:GetCachePolicy", "cloudfront:GetDistribution", "cloudfront:GetResponseHeadersPolicy"]);
+  it("allows exactly four read actions and nothing else", () => {
+    expect(actions.sort()).toEqual([
+      "cloudfront:GetCachePolicy",
+      "cloudfront:GetDistribution",
+      "cloudfront:GetFunction",
+      "cloudfront:GetResponseHeadersPolicy",
+    ]);
     expect(policy.Statement.every((s) => s.Effect === "Allow")).toBe(true);
   });
 

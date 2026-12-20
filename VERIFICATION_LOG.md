@@ -23,6 +23,14 @@ Everything here was done in the sandbox where the code was written: two CPU core
 
 227 tests in 14 files cover the normalizer (origin groups, Origin Shield, response headers policies), the rules, verdict validation, the plan generator, the ten invariants, the pipeline, the AI picker with scripted mock models (`MockLanguageModelV4`), the API handlers with plain `Request` objects and fake dependencies, the bundled examples including the three Northwind tiers, the AWS example files, and the pre-submission scanner. None of them touches the network.
 
+### CloudFront Functions as middleware (2026-12-19)
+
+- 291 tests in 18 files pass. New ones: the function code check (`tests/function-code.test.ts`); the rules, plan, invariant 11 and the model's view of a carried function (`tests/cloudfront-functions.test.ts`); live reads and deploys with function code (`tests/api.test.ts`); and `tests/middleware.test.ts`. That last file writes the generated `middleware.js` and `package.json` to a temporary folder next to a stand-in for `@vercel/functions`, imports it, and runs requests through it.
+- The Northwind function on tier 1's default behavior answers 30 recorded paths exactly as the sandbox CloudFront distribution did: status, `Location` and `x-nw-edge-rule`, including `//tents`, `/T%65nts`, `/?cat=tents&cat=boots`, `/?CAT=tents` and `/API/Health`. The one deliberate exception is `/Img/x.png`, which the middleware sends to the origin itself (see `DECISIONS.md`, "Path matching").
+- A prototype of the adapter, run on the sandbox distribution's function with the real `@vercel/functions` 4.0.5, matched CloudFront on 28 of 29 paths. The 29th was `/HOME/../shop`, which the URL parser resolves before any code sees it.
+- `npm run parity` was run against the live distribution and the mirror before any middleware was deployed: 9 same, 19 different. Each difference was a function redirect the mirror did not have yet, plus `/Img/x.png` and `//tents` (Vercel's own 308).
+- Not verified: Vercel building `middleware.js` in a project without a framework; `vercel.json` rewrites applying after the middleware's `next()`; a middleware rewrite to an external origin; Vercel's handling of `%65` and similar escapes in the path; whether Vercel serves the deployed `package.json` and `middleware.js` as files at `/package.json` and `/middleware.js` instead of proxying those paths (`/vercel.json` is not served). Run `npm run parity` after the first deploy: its default list covers each of these.
+
 ### Browser
 
 Chrome (the system build, driven by Playwright) against the production build:
@@ -132,6 +140,6 @@ None of these has been seen working. Each line says what that means and the quic
 9. **Other Node versions and browsers.** Only Node 22 and Chrome were used.
 10. **Accessibility beyond the keyboard.** No screen-reader pass and no automated audit.
 11. **The Northwind tiers in AWS.** They have the shape of `get-distribution-config` output, and tests check their structure, but CloudFront was never asked to accept them. They are not meant to be created: the account id, certificate and key group are placeholders, and the two CloudFront Functions and the Lambda@Edge function they name do not exist.
-12. **Anything inside a function.** Nothing reads or translates the code of a CloudFront Function or a Lambda@Edge function. Tier 2 shows that limit on purpose, and the translation to `proxy.ts` is not built.
+12. **Anything inside a function, beyond running it.** A live read fetches a viewer-request CloudFront Function's published code and runs it unchanged as middleware (see "CloudFront Functions as middleware" above). Nothing reads Lambda@Edge code, and nothing translates code. Tier 2 keeps its page paths as decisions because they also run a viewer-response function.
 13. **Settings the tool does not read.** A live read or pasted JSON does not fetch response headers policies, so their headers become a to-do (`GetResponseHeadersPolicy` is not in the read-only role). A managed policy id that is not supplied is treated the same way. Field-level encryption and the default root object are not read at all.
 14. **Two warnings that are not in the capability matrix.** "A rewrite has one destination" and "Origin Shield has no counterpart in a rewrite" describe what the generated `vercel.json` can express. They rest on the rewrite schema (see the table above) and not on a dated entry in the matrix, so the check that rejects unknown capability ids does not cover them.

@@ -16,15 +16,25 @@ import { ModelUnavailableError, type Picker } from "../src/lib/engine/assess";
 import { rulesVerdict } from "../src/lib/engine/verdicts";
 import type { Assessment, PresetId } from "../src/lib/engine/types";
 import { getScenario } from "../src/lib/scenarios";
-import { fingerprintOf, readMirrorEnv } from "../src/lib/vercel/mirror";
-import { CUSTOM_POLICY, smallEstate } from "./helpers";
+import { deployMirror, fingerprintOf, MirrorError, readMirrorEnv } from "../src/lib/vercel/mirror";
+import { CUSTOM_POLICY, NW_FUNCTION, smallEstate, tier1WithFunction } from "./helpers";
 
 const ID = "E1ABCDEFGHIJKL";
 const example = getScenario("northwind-tier3")!;
 
-/** A fake CloudFront that answers GetDistribution, GetCachePolicy and GetResponseHeadersPolicy from memory. */
-function fakeAws(opts: { fail?: Error; policy?: boolean; config?: unknown; headers?: Record<string, unknown> } = {}) {
+/** A fake CloudFront that answers GetDistribution, GetCachePolicy, GetResponseHeadersPolicy and GetFunction from memory. */
+function fakeAws(
+  opts: {
+    fail?: Error;
+    policy?: boolean;
+    config?: unknown;
+    headers?: Record<string, unknown>;
+    /** Function code by name: text, raw bytes, or the error AWS throws. */
+    functions?: Record<string, string | Uint8Array | Error>;
+  } = {},
+) {
   const sent: string[] = [];
+  const functionReads: unknown[] = [];
   const client: CloudFrontLike = {
     async send(command) {
       const name = (command as { constructor: { name: string } }).constructor.name;
@@ -44,10 +54,18 @@ function fakeAws(opts: { fail?: Error; policy?: boolean; config?: unknown; heade
         if (!c) throw Object.assign(new Error("no such policy"), { name: "NoSuchResponseHeadersPolicy" });
         return { ResponseHeadersPolicy: { Id: id, ResponseHeadersPolicyConfig: c } };
       }
+      if (name === "GetFunctionCommand") {
+        const input = (command as { input: { Name: string; Stage?: string } }).input;
+        functionReads.push(input);
+        const f = opts.functions?.[input.Name];
+        if (f === undefined) throw Object.assign(new Error("no such function"), { name: "NoSuchFunctionExists" });
+        if (f instanceof Error) throw f;
+        return { FunctionCode: typeof f === "string" ? new TextEncoder().encode(f) : f, ETag: "E3FUNCTIONETAG", ContentType: "application/octet-stream" };
+      }
       throw new Error("unexpected command " + name);
     },
   };
-  return { client, sent };
+  return { client, sent, functionReads };
 }
 
 function deps(over: Partial<Deps> = {}): Deps {
@@ -238,6 +256,58 @@ describe("POST /api/assess: live AWS source", () => {
   });
 });
 
+describe("POST /api/assess: a live distribution with a CloudFront Function", () => {
+  const live = { source: { kind: "aws", distributionId: ID }, note: "" };
+  const env = { roleArn: "arn:aws:iam::111122223333:role/cf-to-vercel-readonly", ids: [ID] };
+  const tier1 = getScenario("northwind-tier1")!;
+  const headers = tier1.resolved!.responseHeadersPolicies as Record<string, unknown>;
+  const withFunction = (code: string | Uint8Array | Error) =>
+    fakeAws({ config: tier1WithFunction().config.DistributionConfig, headers, functions: { "nw-viewer-request": code } });
+  const defaultRow = (body: { assessment?: Assessment }) => body.assessment!.rows.find((r) => r.id === "default")!;
+
+  it("reads the function's published (LIVE) code, proxies its path and carries it into middleware.js", async () => {
+    const aws = withFunction(NW_FUNCTION);
+    const { res, body } = await run(live, deps({ awsEnv: () => env, awsClient: () => aws.client }));
+    expect(res.status).toBe(200);
+    expect(aws.functionReads).toEqual([{ Name: "nw-viewer-request", Stage: "LIVE" }]);
+    const a = body.assessment!;
+    expect(a.verdicts.find((v) => v.rowId === "default")?.treatment).toBe("proxied");
+    expect(a.plan.middleware?.functions).toEqual(["nw-viewer-request"]);
+    expect(a.invariants.filter((r) => !r.ok)).toEqual([]);
+  });
+
+  it("when AWS denies reading the code, the path stays a decision naming the missing permission, with no AWS text", async () => {
+    const denied = Object.assign(new Error("User: arn:aws:sts::111122223333:assumed-role/x is not authorized to perform cloudfront:GetFunction"), {
+      name: "AccessDenied",
+    });
+    const { res, body } = await run(live, deps({ awsEnv: () => env, awsClient: () => withFunction(denied).client }));
+    expect(res.status).toBe(200);
+    expect(defaultRow(body).ruleDefault).toBe("decide");
+    expect(defaultRow(body).facts.join(" ")).toMatch(/AWS denied reading its code\. Allow cloudfront:GetFunction on the function\./);
+    expect(JSON.stringify(body)).not.toMatch(/assumed-role|111122223333:assumed/);
+    expect(body.assessment!.plan.middleware).toBeUndefined();
+  });
+
+  it("code that holds a credential is set aside whole: never shown, carried or sent to the browser", async () => {
+    const secret = "dXNlcjpzM2NyZXQtcGFzc3dvcmQ=";
+    const code = `var EXPECTED = 'Basic ${secret}';\n${NW_FUNCTION}`;
+    const { res, body } = await run(live, deps({ awsEnv: () => env, awsClient: () => withFunction(code).client }));
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(body)).not.toContain(secret);
+    expect(defaultRow(body).ruleDefault).toBe("decide");
+    expect(defaultRow(body).facts.join(" ")).toMatch(/its code is not available: It appears to hold a credential/);
+    expect(body.assessment!.plan.middleware).toBeUndefined();
+  });
+
+  it("code that is not UTF-8 text, or has no published version, is reported instead of guessed", async () => {
+    const binary = await run(live, deps({ awsEnv: () => env, awsClient: () => withFunction(new Uint8Array([0xff, 0xfe, 0x00])).client }));
+    expect(defaultRow(binary.body).facts.join(" ")).toMatch(/its code is not available: Its code is not valid UTF-8 text/);
+    const missing = fakeAws({ config: tier1WithFunction().config.DistributionConfig, headers, functions: {} });
+    const unpublished = await run(live, deps({ awsEnv: () => env, awsClient: () => missing.client }));
+    expect(defaultRow(unpublished.body).facts.join(" ")).toMatch(/no published \(LIVE\) version/);
+  });
+});
+
 describe("aws reader", () => {
   it("parses env: valid ids only, at most five", () => {
     const e = readAwsEnv({ AWS_ROLE_ARN: " arn:aws:iam::1:role/x ", DEMO_DISTRIBUTION_IDS: `${ID}, bad id,e1lower, E2ABCDEFGHIJKL,E3ABCDEFGHIJKL,E4ABCDEFGHIJKL,E5ABCDEFGHIJKL,E6ABCDEFGHIJKL` });
@@ -379,7 +449,7 @@ describe("POST /api/deploy: the mirror project", () => {
         return Response.json(project);
       }
       if (url.includes("/v6/deployments")) {
-        return Response.json({ deployments: opts.existing ? [{ meta: { cfVercelJson: opts.existing } }] : [] });
+        return Response.json({ deployments: opts.existing ? [{ meta: { cfFingerprint: opts.existing } }] : [] });
       }
       if (url.includes("/v13/deployments")) return Response.json({ id: "dpl_1", inspectorUrl: "https://vercel.com/x/y/z" });
       throw new Error("unexpected " + url);
@@ -415,10 +485,12 @@ describe("POST /api/deploy: the mirror project", () => {
     expect(dep.url).toContain("teamId=team_abc");
     expect(dep.body).toMatchObject({ target: "production", project: "prj_1" });
     const files = dep.body!.files as { file: string; data: string }[];
+    // Tier 1's fixture has no CloudFront Function, so vercel.json is the only file.
     expect(files.map((f) => f.file)).toEqual(["vercel.json"]);
     const served = JSON.parse(Buffer.from(files[0].data, "base64").toString());
     expect(served.rewrites).toHaveLength(7); // six paths, plus the root path's own rule
-    expect((dep.body!.meta as Record<string, string>).cfVercelJson).toBe(body.mirror.fingerprint);
+    expect((dep.body!.meta as Record<string, string>).cfFingerprint).toBe(body.mirror.fingerprint);
+    expect(body.mirror.files).toEqual(["vercel.json"]);
   });
 
   it("deploys nothing when production already serves the same vercel.json", async () => {
@@ -430,9 +502,43 @@ describe("POST /api/deploy: the mirror project", () => {
   });
 
   it("deploys again when the distribution changed", async () => {
-    const v = fakeVercel({ existing: fingerprintOf("an older vercel.json") });
+    const v = fakeVercel({ existing: fingerprintOf([{ path: "vercel.json", content: "an older vercel.json" }]) });
     const { body } = await deploy({ distributionId: ID }, { fetch: v.fetch });
     expect(body.mirror.status).toBe("deployed");
+  });
+
+  it("deploys middleware.js and package.json with vercel.json when a CloudFront Function is carried", async () => {
+    const withCode = (code: string) => () =>
+      fakeAws({
+        config: tier1WithFunction().config.DistributionConfig,
+        headers: tier1.resolved!.responseHeadersPolicies as Record<string, unknown>,
+        functions: { "nw-viewer-request": code },
+      }).client;
+    const v = fakeVercel();
+    const { res, body } = await deploy({ distributionId: ID }, { fetch: v.fetch, awsClient: withCode(NW_FUNCTION) });
+    expect(res.status).toBe(200);
+    const dep = v.calls.find((c) => c.url.includes("/v13/deployments"))!;
+    const files = dep.body!.files as { file: string; data: string }[];
+    expect(files.map((f) => f.file)).toEqual(["vercel.json", "middleware.js", "package.json"]);
+    expect(Buffer.from(files[1].data, "base64").toString()).toContain("OLD_CATEGORY"); // the function's own code
+    expect(JSON.parse(Buffer.from(files[2].data, "base64").toString())).toMatchObject({ type: "module" });
+    expect(body.mirror.files).toEqual(["vercel.json", "middleware.js", "package.json"]);
+
+    // The fingerprint covers every file, so publishing a change to the function alone deploys again.
+    const same = await deploy({ distributionId: ID }, { fetch: fakeVercel({ existing: body.mirror.fingerprint }).fetch, awsClient: withCode(NW_FUNCTION) });
+    expect(same.body.mirror.status).toBe("unchanged");
+    const edited = await deploy(
+      { distributionId: ID },
+      { fetch: fakeVercel({ existing: body.mirror.fingerprint }).fetch, awsClient: withCode(`${NW_FUNCTION}\n// v2`) },
+    );
+    expect(edited.body.mirror.status).toBe("deployed");
+  });
+
+  it("deploys only vercel.json, middleware.js and package.json, and never without vercel.json", async () => {
+    const attempt = (files: { path: string; content: string }[]) =>
+      deployMirror({ env: mirror, fetch: fakeVercel().fetch, files, distributionId: ID });
+    await expect(attempt([{ path: "vercel.json", content: "{}" }, { path: "api/run.js", content: "" }])).rejects.toMatchObject({ status: 400 });
+    await expect(attempt([{ path: "middleware.js", content: "" }])).rejects.toBeInstanceOf(MirrorError);
   });
 
   it("refuses to deploy over this tool's own project, found by id or by production host", async () => {
