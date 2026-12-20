@@ -2,12 +2,14 @@ import {
   CloudFrontClient,
   GetCachePolicyCommand,
   GetDistributionCommand,
+  GetFunctionCommand,
   GetResponseHeadersPolicyCommand,
   ListDistributionsCommand,
 } from "@aws-sdk/client-cloudfront";
 import { awsCredentialsProvider } from "@vercel/oidc-aws-credentials-provider";
+import { MAX_FUNCTION_BYTES, checkFunctionCode, holdsCredential } from "../cloudfront/function-code";
 import { MANAGED_CACHE_POLICIES } from "../cloudfront/managed-policies";
-import type { ResolvedCachePolicy, ResolvedResponseHeadersPolicies } from "../cloudfront/types";
+import type { FunctionCode, ResolvedCachePolicy, ResolvedFunctions, ResolvedResponseHeadersPolicies } from "../cloudfront/types";
 import { clean } from "../engine/util";
 
 /**
@@ -19,7 +21,9 @@ import { clean } from "../engine/util";
  *    distributions the role can see (ListDistributions) and the role's policy is the only boundary.
  *    Ids are validated before they reach the AWS SDK either way.
  *  - Only read calls are made: ListDistributions (without an allowlist), GetDistribution, GetCachePolicy for
- *    custom cache policies only, and GetResponseHeadersPolicy for the policies the behaviors name.
+ *    custom cache policies only, GetResponseHeadersPolicy for the policies the behaviors name, and
+ *    GetFunction (LIVE stage) for the CloudFront Functions that run at viewer-request.
+ *  - Function code is checked here (compiled, never run) and is never sent to the model.
  *  - AWS error text is never forwarded to the browser; it can contain account ids and ARNs.
  */
 
@@ -112,6 +116,56 @@ function behaviorIds(distribution: unknown, field: "CachePolicyId" | "ResponseHe
   return [...ids].slice(0, MAX_CUSTOM_POLICIES);
 }
 
+const FUNCTION_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Names of the CloudFront Functions that run at viewer-request on any behavior, sanitized and capped. */
+export function viewerRequestFunctionNames(distribution: unknown): string[] {
+  const cfg = isObj(distribution) && isObj(distribution.DistributionConfig) ? distribution.DistributionConfig : {};
+  const behaviors: unknown[] = [];
+  if (isObj(cfg.DefaultCacheBehavior)) behaviors.push(cfg.DefaultCacheBehavior);
+  if (isObj(cfg.CacheBehaviors) && Array.isArray(cfg.CacheBehaviors.Items)) behaviors.push(...cfg.CacheBehaviors.Items);
+  const names = new Set<string>();
+  for (const b of behaviors) {
+    const assoc = isObj(b) && isObj(b.FunctionAssociations) && Array.isArray(b.FunctionAssociations.Items) ? b.FunctionAssociations.Items : [];
+    for (const f of assoc) {
+      if (!isObj(f) || f.EventType !== "viewer-request" || typeof f.FunctionARN !== "string") continue;
+      const name = (f.FunctionARN.split("function/").pop() ?? "").split(":")[0];
+      if (FUNCTION_NAME.test(name)) names.add(name);
+    }
+  }
+  return [...names].slice(0, MAX_CUSTOM_POLICIES);
+}
+
+/** Why a function's code could not be read, from the error's name only. */
+function functionReadProblem(e: unknown): string {
+  const name = e instanceof Error ? e.name : "";
+  if (/AccessDenied|NotAuthorized|Unauthorized/i.test(name)) return "AWS denied reading its code. Allow cloudfront:GetFunction on the function.";
+  if (/NoSuchFunction/i.test(name)) return "AWS has no published (LIVE) version of it.";
+  if (/abort|timeout/i.test(name)) return "AWS did not return its code in time.";
+  return "Its code could not be read.";
+}
+
+/** Reads one function's published code and checks it. Never throws: an unreadable function is reported, not guessed. */
+async function readFunction(client: CloudFrontLike, name: string): Promise<FunctionCode> {
+  try {
+    const r = (await client.send(new GetFunctionCommand({ Name: name, Stage: "LIVE" }), withTimeout())) as { FunctionCode?: Uint8Array };
+    const bytes = r.FunctionCode;
+    if (!bytes || bytes.length === 0) return { problems: ["AWS returned no code for it."] };
+    if (bytes.length > MAX_FUNCTION_BYTES) return { problems: ["It is larger than CloudFront's 10 KB limit for function code."] };
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      return { problems: ["Its code is not valid UTF-8 text."] };
+    }
+    const problems = checkFunctionCode(text);
+    // Code that holds a credential is set aside whole: only the reason leaves this function.
+    return holdsCredential(text) ? { problems } : { text, problems };
+  } catch (e) {
+    return { problems: [functionReadProblem(e)] };
+  }
+}
+
 /** Ids of cache policies that are neither managed (known) nor already resolved. */
 export const customPolicyIds = (distribution: unknown): string[] =>
   behaviorIds(distribution, "CachePolicyId", (id) => Boolean(MANAGED_CACHE_POLICIES[id]));
@@ -128,6 +182,8 @@ export interface LiveDistribution {
   resolvedCachePolicies: Record<string, ResolvedCachePolicy>;
   /** Response headers policy configs by id, as `GetResponseHeadersPolicy` returns them. */
   resolvedResponseHeadersPolicies: ResolvedResponseHeadersPolicies;
+  /** Code of the viewer-request CloudFront Functions, by name, with the reasons any cannot run on Vercel. */
+  resolvedFunctions: ResolvedFunctions;
 }
 
 const withTimeout = () => ({ abortSignal: AbortSignal.timeout(AWS_TIMEOUT_MS) });
@@ -171,12 +227,18 @@ export async function readDistribution(client: CloudFrontLike, id: string): Prom
     );
     for (const f of fetchedHeaders) if (f) headers[f[0]] = f[1];
 
+    const functions: ResolvedFunctions = {};
+    const names = viewerRequestFunctionNames(d);
+    const codes = await Promise.all(names.map((name) => readFunction(client, name)));
+    names.forEach((name, i) => (functions[name] = codes[i]));
+
     return {
       config: { Distribution: d },
       id: typeof d.Id === "string" ? d.Id : id,
       domainName: typeof d.DomainName === "string" ? d.DomainName : undefined,
       resolvedCachePolicies: resolved,
       resolvedResponseHeadersPolicies: headers,
+      resolvedFunctions: functions,
     };
   } catch (e) {
     throw e instanceof AwsReadError ? e : mapAwsError(e);

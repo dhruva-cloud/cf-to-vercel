@@ -536,14 +536,15 @@ export default async function OverviewPage() {
           <h3>What the tool cannot see</h3>
           <ul>
             <li>
-              It reads one distribution&apos;s configuration. It cannot see edge-function code, what the origin
-              application does, traffic volume, DNS or certificates. So it cannot size cost, and it cannot prove that an
-              origin will accept Vercel&apos;s traffic.
+              It reads one distribution&apos;s configuration and, on a live read, the published code of its viewer-request
+              CloudFront Functions. It cannot see Lambda@Edge code, what the origin application does, traffic volume, DNS
+              or certificates. So it cannot size cost, and it cannot prove that an origin will accept Vercel&apos;s traffic.
             </li>
             <li>
               Path patterns are translated for <code>*</code>, <code>/prefix/*</code> and exact paths. Anything else
               becomes a to-do. CloudFront&apos;s <code>/api/*</code> does not match <code>/api</code>, and Vercel&apos;s{" "}
-              <code>/api/:path*</code> may, so test both after deploying.
+              <code>/api/:path*</code> may, so test both after deploying. Vercel also matches paths without regard to case,
+              where CloudFront does not; the generated middleware corrects that only on the paths it runs on.
             </li>
           </ul>
           <h3>Where the AI can be wrong</h3>
@@ -621,10 +622,10 @@ export default async function OverviewPage() {
               tests, along with a mock model that tries to invent quotes and pick disallowed treatments.
             </li>
             <li>
-              <strong>Checks on the output.</strong> Up to ten checks run on every result, including after a person
+              <strong>Checks on the output.</strong> Up to eleven checks run on every result, including after a person
               changes a verdict: coverage, allowed treatments, grounding, sourced claims, constraints, cache settings,
-              origins, the vercel.json schema, secrets, and, when there is an earlier run, that only the rows a change
-              should touch were touched.
+              origins, the vercel.json schema, secrets, that no edge function is dropped from a path Vercel serves, and,
+              when there is an earlier run, that only the rows a change should touch were touched.
             </li>
             <li>
               <strong>Evals.</strong> The <Link href="/evals">Evals</Link> page scores the rules alone and, once recorded, the

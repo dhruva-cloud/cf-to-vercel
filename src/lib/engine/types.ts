@@ -167,9 +167,22 @@ export interface ControlItem {
   detail: string;
 }
 
+/** Vercel middleware that runs the distribution's viewer-request CloudFront Functions unchanged. */
+export interface MiddlewarePlan {
+  /** Files for the root of the Vercel project: middleware.js and package.json. */
+  files: { path: string; content: string }[];
+  /** The paths whose function runs in the middleware, in CloudFront's order. */
+  patterns: string[];
+  /** The functions it runs. */
+  functions: string[];
+  notes: string[];
+}
+
 export interface Plan {
   vercelJson: Record<string, unknown>;
   vercelJsonText: string;
+  /** Only when a viewer-request CloudFront Function is carried over. */
+  middleware?: MiddlewarePlan;
   firewall: FirewallSpec[];
   snippets: Snippet[];
   stays: StayItem[];

@@ -1,5 +1,5 @@
 import { normalizeDistribution } from "../cloudfront/normalize";
-import type { Distribution, ResolvedCachePolicy, ResolvedResponseHeadersPolicies } from "../cloudfront/types";
+import type { Distribution, ResolvedCachePolicy, ResolvedFunctions, ResolvedResponseHeadersPolicies } from "../cloudfront/types";
 import { buildPlan } from "./generate";
 import { checkInvariants } from "./invariants";
 import { hashString } from "./patterns";
@@ -54,6 +54,8 @@ export interface AssessInput {
   resolvedCachePolicies?: Record<string, ResolvedCachePolicy>;
   /** Response headers policies by id, as `GetResponseHeadersPolicy` returns their config. */
   resolvedResponseHeadersPolicies?: ResolvedResponseHeadersPolicies;
+  /** CloudFront Function code read from AWS (live reads only), by function name. Never sent to the model. */
+  resolvedFunctions?: ResolvedFunctions;
   /** Known only for live reads. */
   distributionMeta?: { id?: string; domainName?: string };
   /** Free-text constraints the classifier could not map onto a preset. Shown, never applied. */
@@ -106,6 +108,7 @@ export async function assess(input: AssessInput, deps: { picker?: Picker } = {})
   const { dist: parsed, warnings } = normalizeDistribution(input.config, {
     resolvedCachePolicies: input.resolvedCachePolicies,
     resolvedResponseHeadersPolicies: input.resolvedResponseHeadersPolicies,
+    resolvedFunctions: input.resolvedFunctions,
   });
   const dist: Distribution = {
     ...parsed,

@@ -56,7 +56,23 @@ export interface EdgeFunction {
   kind: "cloudfront-function" | "lambda-edge";
   eventType: string;
   name: string;
+  /**
+   * Only for a viewer-request CloudFront Function on a live read: its code from the LIVE stage and the
+   * reasons it cannot run unchanged as Vercel middleware. Missing when the code was not looked up
+   * (a pasted config); `text` is missing when AWS did not return the code.
+   */
+  code?: FunctionCode;
 }
+
+export interface FunctionCode {
+  /** The published (LIVE) code. Missing when it could not be read, or was set aside because it holds a credential. */
+  text?: string;
+  /** Empty when the code can run unchanged in the generated middleware. Short sentences written by this tool. */
+  problems: string[];
+}
+
+/** CloudFront Function code read from AWS, by function name. */
+export type ResolvedFunctions = Record<string, FunctionCode>;
 
 export interface CacheInfo {
   source: "managed" | "resolved" | "legacy" | "unknown";

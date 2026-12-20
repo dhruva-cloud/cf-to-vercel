@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Test fixtures are data: CloudFront Function code is written for CloudFront's runtime, not this project.
+    "tests/fixtures/**",
   ]),
 ]);
 

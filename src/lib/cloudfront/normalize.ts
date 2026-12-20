@@ -12,6 +12,7 @@ import {
   type Origin,
   type OriginKind,
   type ResolvedCachePolicy,
+  type ResolvedFunctions,
   type ResolvedResponseHeadersPolicies,
   type ResponseHeadersInfo,
 } from "./types";
@@ -111,13 +112,18 @@ function lastSegment(arn: string, sep: string): string {
   return after.split(":")[0] ?? after;
 }
 
-function normEdge(b: Raw): EdgeFunction[] {
+function normEdge(b: Raw, functions: ResolvedFunctions): EdgeFunction[] {
   const out: EdgeFunction[] = [];
   for (const f of items(b.FunctionAssociations)) {
+    const eventType = str(f.EventType);
+    const name = lastSegment(str(f.FunctionARN), "function/");
+    // Code is only looked up for viewer-request functions, the only kind the middleware can run.
+    const code = eventType === "viewer-request" && Object.prototype.hasOwnProperty.call(functions, name) ? functions[name] : undefined;
     out.push({
       kind: "cloudfront-function",
-      eventType: str(f.EventType),
-      name: lastSegment(str(f.FunctionARN), "function/"),
+      eventType,
+      name,
+      ...(code ? { code: { text: code.text, problems: [...code.problems] } } : {}),
     });
   }
   for (const f of items(b.LambdaFunctionAssociations)) {
@@ -204,6 +210,7 @@ const enabled = (v: unknown): boolean => obj(v).Enabled === true;
 interface Resolvers {
   cachePolicies: Record<string, ResolvedCachePolicy>;
   headerPolicies: ResolvedResponseHeadersPolicies;
+  functions: ResolvedFunctions;
   groups: Map<string, Failover>;
 }
 
@@ -219,7 +226,7 @@ function normBehavior(b: Raw, index: number, isDefault: boolean, r: Resolvers): 
     failover,
     allowedMethods: strs(b.AllowedMethods),
     signed: enabled(b.TrustedKeyGroups) || enabled(b.TrustedSigners),
-    edgeFunctions: normEdge(b),
+    edgeFunctions: normEdge(b, r.functions),
     cache: normCache(b, r.cachePolicies),
     hasOriginRequestPolicy: !!str(b.OriginRequestPolicyId),
     responseHeaders: normResponseHeaders(b, r.headerPolicies),
@@ -240,6 +247,8 @@ function normErrors(v: unknown): CustomError[] {
 export interface NormalizeOptions {
   resolvedCachePolicies?: Record<string, ResolvedCachePolicy>;
   resolvedResponseHeadersPolicies?: ResolvedResponseHeadersPolicies;
+  /** CloudFront Function code read from AWS, by name. */
+  resolvedFunctions?: ResolvedFunctions;
 }
 
 /**
@@ -287,6 +296,7 @@ export function normalizeDistribution(
   const resolvers: Resolvers = {
     cachePolicies: opts.resolvedCachePolicies ?? {},
     headerPolicies: opts.resolvedResponseHeadersPolicies ?? {},
+    functions: opts.resolvedFunctions ?? {},
     groups: normGroups(obj(cfg.OriginGroups), originIds),
   };
   const behaviors = [

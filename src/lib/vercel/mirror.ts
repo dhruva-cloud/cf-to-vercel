@@ -5,9 +5,9 @@ import { createHash } from "node:crypto";
  * CloudFront uses. Change the distribution, deploy again, and the mirror's production URL shows the change.
  *
  *  - The token lives only in this deployment's environment (MIRROR_VERCEL_TOKEN) and is never sent to the browser.
- *  - The only file deployed is vercel.json. Its text comes from the rules engine, never from the model, so the
- *    mirror depends on CloudFront alone.
- *  - Deploying is idempotent: when the live production deployment already serves the same vercel.json, nothing
+ *  - The files deployed are vercel.json and, when a CloudFront Function is carried over, middleware.js and
+ *    package.json. They come from the rules engine, never from the model, so the mirror depends on CloudFront alone.
+ *  - Deploying is idempotent: when the live production deployment already serves the same files, nothing
  *    is deployed. Pressing the button twice, or calling it on a schedule, costs nothing.
  *  - Vercel's error text is never forwarded: it is mapped to a safe message by status.
  */
@@ -64,11 +64,26 @@ export interface MirrorResult {
   url: string;
   /** Vercel's page for the new deployment, when one was made. */
   inspectorUrl?: string;
-  /** Short fingerprint of the vercel.json now served. */
+  /** Short fingerprint of the files now served. */
   fingerprint: string;
+  /** The files the deployment holds. */
+  files: string[];
 }
 
-export const fingerprintOf = (vercelJsonText: string) => createHash("sha256").update(vercelJsonText).digest("hex").slice(0, 16);
+export interface DeployFile {
+  path: string;
+  content: string;
+}
+
+/** Fingerprint of a set of files, independent of their order. */
+export function fingerprintOf(files: DeployFile[]): string {
+  const h = createHash("sha256");
+  for (const f of [...files].sort((x, y) => x.path.localeCompare(y.path))) h.update(f.path).update("\0").update(f.content).update("\0");
+  return h.digest("hex").slice(0, 16);
+}
+
+/** Only these files are ever deployed. */
+const DEPLOYABLE = new Set(["vercel.json", "middleware.js", "package.json"]);
 
 function failure(status: number, step: string): MirrorError {
   if (status === 401 || status === 403) {
@@ -92,11 +107,15 @@ const asVercelUrl = (h: unknown) => {
 export async function deployMirror(a: {
   env: MirrorEnv;
   fetch: FetchLike;
-  vercelJsonText: string;
+  files: DeployFile[];
   distributionId: string;
 }): Promise<MirrorResult> {
   const { env } = a;
   if (!env.token) throw new MirrorError("Deploying to Vercel is not configured in this deployment.", 503);
+  if (!a.files.some((f) => f.path === "vercel.json") || a.files.some((f) => !DEPLOYABLE.has(f.path))) {
+    throw new MirrorError("Only vercel.json, middleware.js and package.json can be deployed.", 400);
+  }
+  const paths = a.files.map((f) => f.path);
 
   const scope = env.team ? (env.team.startsWith("team_") ? `teamId=${env.team}` : `slug=${env.team}`) : "";
   const call = async (method: string, path: string, query: string, body?: unknown) => {
@@ -143,27 +162,27 @@ export async function deployMirror(a: {
     throw new MirrorError("MIRROR_PROJECT names this tool's own project. Set it to a project used only for the mirror.", 409);
   }
 
-  const fingerprint = fingerprintOf(a.vercelJsonText);
+  const fingerprint = fingerprintOf(a.files);
 
-  // 2. Is production already serving this exact vercel.json? A failed look-up just means "deploy".
+  // 2. Is production already serving these exact files? A failed look-up just means "deploy".
   const current = await call("GET", "/v6/deployments", `projectId=${projectId}&target=production&state=READY&limit=1`);
   if (current.ok) {
     const body = await read(current);
     const latest = isObj(body) && Array.isArray(body.deployments) ? body.deployments[0] : undefined;
     const meta = isObj(latest) && isObj(latest.meta) ? latest.meta : {};
-    if (meta.cfVercelJson === fingerprint) {
-      return { status: "unchanged", project: name, url: productionUrl(project), fingerprint };
+    if (meta.cfFingerprint === fingerprint) {
+      return { status: "unchanged", project: name, url: productionUrl(project), fingerprint, files: paths };
     }
   }
 
-  // 3. Deploy vercel.json alone to production.
+  // 3. Deploy the files to production. With a package.json, Vercel installs @vercel/functions for the middleware.
   res = await call("POST", "/v13/deployments", "skipAutoDetectionConfirmation=1", {
     name,
     project: projectId,
     target: "production",
-    files: [{ file: "vercel.json", data: Buffer.from(a.vercelJsonText).toString("base64"), encoding: "base64" }],
+    files: a.files.map((f) => ({ file: f.path, data: Buffer.from(f.content).toString("base64"), encoding: "base64" })),
     projectSettings: { framework: null, buildCommand: null, installCommand: null, outputDirectory: null },
-    meta: { cfDistributionId: a.distributionId, cfVercelJson: fingerprint },
+    meta: { cfDistributionId: a.distributionId, cfFingerprint: fingerprint },
   });
   if (!res.ok) throw failure(res.status, "creating the deployment");
   const dep = await read(res);
@@ -179,5 +198,6 @@ export async function deployMirror(a: {
     url: productionUrl(project),
     inspectorUrl: inspector && /^https:\/\/vercel\.com\//.test(inspector) ? inspector : undefined,
     fingerprint,
+    files: paths,
   };
 }

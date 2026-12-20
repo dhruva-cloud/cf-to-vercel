@@ -1,4 +1,6 @@
 /** Builders for CloudFront-shaped fixtures, so tests state only what they care about. */
+import { readFileSync } from "node:fs";
+import { assessInputFor, getScenario } from "../src/lib/scenarios";
 
 export const items = <T>(list: T[]) => ({ Quantity: list.length, Items: list });
 
@@ -152,4 +154,60 @@ export function smallEstate() {
     ],
     default: behavior({ origin: "web", cachePolicyId: CUSTOM_POLICY }),
   });
+}
+
+/** The Northwind viewer-request CloudFront Function (tests/fixtures/nw-viewer-request.js). */
+export const NW_FUNCTION = readFileSync(new URL("./fixtures/nw-viewer-request.js", import.meta.url), "utf8");
+
+/** Paths and what CloudFront answered with that function on the default behavior: a redirect, or "pass" to the origin. */
+export const CLOUDFRONT_ANSWERS: Record<string, [number, string, string] | "pass"> = {
+  "/Shop": [301, "/", "fixed-redirect"],
+  "/shop": [301, "/", "fixed-redirect"],
+  "/store/": [301, "/", "fixed-redirect"],
+  "/Shop?x=1": [301, "/", "fixed-redirect"],
+  "/Tents-And-Shelters": [301, "/category/tents", "fixed-redirect"],
+  "/backpacks": [301, "/category/packs", "fixed-redirect"],
+  "/footwear": [301, "/category/boots", "fixed-redirect"],
+  "/?cat=tents": [301, "/category/tents", "legacy-category"],
+  "/?cat=TENTS": [301, "/category/tents", "legacy-category"],
+  "/?cat=packs": [301, "/category/packs", "legacy-category"],
+  "/?cat=boots": [301, "/category/boots", "legacy-category"],
+  "/?cat=tents&cat=boots": [301, "/category/tents", "legacy-category"],
+  "/?cat=%74ents": "pass",
+  "/?cat=nope": "pass",
+  "/?CAT=tents": "pass",
+  "/Tents": [301, "/tents", "normalize-path"],
+  "/tents/": [301, "/tents", "normalize-path"],
+  "//tents": [301, "/tents", "normalize-path"],
+  "/T%65nts": [301, "/t%65nts", "normalize-path"],
+  "/Product/X": [301, "/product/x", "normalize-path"],
+  "/Category/Tents/": [301, "/category/tents", "normalize-path"],
+  "/API/Health": [301, "/api/health", "normalize-path"],
+  "/tents": "pass",
+  "/api": "pass",
+  "/api/Health": "pass",
+  "/product/X/": "pass",
+  "/img/x.png": "pass",
+  "/Img/x.png": "pass",
+  "/category": "pass",
+  "/": "pass",
+};
+
+/**
+ * Northwind tier 1 with a CloudFront Function attached to its default behavior, as on the live distribution,
+ * plus the function's code as the AWS reader would resolve it.
+ */
+export function tier1WithFunction(o: { eventType?: string; code?: string; problems?: string[]; read?: boolean } = {}) {
+  const base = assessInputFor(getScenario("northwind-tier1")!);
+  const config = structuredClone(base.config) as { DistributionConfig: { DefaultCacheBehavior: Record<string, unknown> } };
+  config.DistributionConfig.DefaultCacheBehavior.FunctionAssociations = items([
+    { EventType: o.eventType ?? "viewer-request", FunctionARN: "arn:aws:cloudfront::111122223333:function/nw-viewer-request" },
+  ]);
+  const code = o.code ?? NW_FUNCTION;
+  return {
+    ...base,
+    config,
+    resolvedFunctions: o.read === false ? undefined : { "nw-viewer-request": { text: code, problems: o.problems ?? [] } },
+    distributionMeta: { id: "E1ABCDEFGHIJKL", domainName: "d111abcdef.cloudfront.net" },
+  };
 }

@@ -16,12 +16,13 @@ It does:
 - give each behavior a verdict, the facts behind it, and a source and date for every platform claim it relies on;
 - let you override any verdict from a menu of options, and apply constraints ("origins must not be reachable from the public internet", "edge logic stays in AWS", "S3 content stays in AWS") that change only the rows they affect;
 - generate `vercel.json` (rewrites, redirects, headers), firewall rule specifications, caching notes, to-dos, risks and a rollout plan;
-- run up to ten checks on every result before showing it (nine on a first run; the tenth compares with an earlier result).
+- on a live read, fetch the published code of a viewer-request CloudFront Function and, when it can run on Vercel as it is, generate `middleware.js` that runs it unchanged, so its path can be proxied instead of waiting for a decision;
+- run up to eleven checks on every result before showing it (ten on a first run; one compares with an earlier result).
 
 It does not:
 
-- change anything in AWS. In Vercel it changes one thing, and only when asked: **Deploy to Vercel** publishes the generated `vercel.json` to a separate mirror project (see below);
-- see edge function code. A CloudFront configuration holds only a function's name and event type;
+- change anything in AWS. In Vercel it changes one thing, and only when asked: **Deploy to Vercel** publishes the generated `vercel.json` (with `middleware.js` when a function is carried over) to a separate mirror project (see below);
+- see Lambda@Edge code, or any function code in pasted JSON. A CloudFront configuration holds only a function's name and event type. Function code is never sent to the model;
 - judge cost, performance or compliance for you.
 
 ## Try it in five minutes
@@ -30,7 +31,7 @@ It does not:
 2. Pick another distribution, or press *Run assessment* to add the model's picks. Every run reads the distribution again, so a change made in CloudFront shows on the next run.
 3. Tick *Origins must not be reachable from the public internet*. The paths that were going to be proxied to a public endpoint become decisions. Only those rows change, and they are marked.
 4. Open a row's *Facts, sources and options*, pick an option, and watch the `vercel.json` tab and the lists update.
-5. Press **Deploy to Vercel** to publish this distribution's `vercel.json` to the mirror project, then open its address. Change the distribution in CloudFront, deploy again, and the mirror shows the change.
+5. Press **Deploy to Vercel** to publish this distribution's `vercel.json` to the mirror project, then open its address. Change the distribution in CloudFront, deploy again, and the mirror shows the change. `npm run parity` compares the two path by path.
 6. Open **Customer overview** for the eight-section write-up, and **Evals** for how the rules score against hand-written answer keys.
 
 *Paste JSON (optional)* takes the output of `aws cloudfront get-distribution-config` instead. A pasted config names its cache and response headers policies but does not contain them, so a live read is more complete.
@@ -39,7 +40,17 @@ With model access, *Run assessment* adds the model's picks. Without it the page 
 
 ## The mirror project: see a CloudFront change on a Vercel URL
 
-**Deploy to Vercel** reads the distribution live, generates `vercel.json` from the rules alone (never the model, so the result depends only on CloudFront), and deploys that one file to production in a second Vercel project, `cloudfront-mirror` by default. That project has no code and no build: its rewrites proxy to the same origins CloudFront uses. If production already serves the same `vercel.json`, nothing is deployed, so pressing it again is harmless. Paths that need a decision are left out and listed. Setup: `AWS_SETUP.md`, step 6.
+**Deploy to Vercel** reads the distribution live, generates `vercel.json` from the rules alone (never the model, so the result depends only on CloudFront), and deploys it to production in a second Vercel project, `cloudfront-mirror` by default. That project has no build of its own: its rewrites proxy to the same origins CloudFront uses. If production already serves the same files, nothing is deployed, so pressing it again is harmless. Paths that need a decision are left out and listed. Setup: `AWS_SETUP.md`, step 6.
+
+## CloudFront Functions as Vercel middleware
+
+A viewer-request CloudFront Function (redirects, path clean-up, header rules) does not have to wait for a decision. On a live read the tool fetches the code CloudFront has published and checks that it can run as it is: a `handler`, no module beyond `crypto` and `querystring`, no KeyValueStore, valid code, no credential in it. If it can, the path is judged by its origin like any other, and the output gains `middleware.js` and `package.json`: Vercel Routing Middleware that gives the function the event CloudFront would give it and turns its answer into a Vercel response, on the paths whose CloudFront behavior runs it. **Deploy to Vercel** sends them with `vercel.json`. Publish a change to the function in CloudFront, deploy again, and the mirror follows.
+
+```bash
+npm run parity -- --cloudfront https://<id>.cloudfront.net --vercel https://cloudfront-mirror.vercel.app --header x-nw-edge-rule
+```
+
+`npm run parity` requests the same paths from both, follows no redirect, and compares status, `Location` and the headers you name. The known differences, and the permission the read needs (`cloudfront:GetFunction`), are in `AWS_SETUP.md`, step 7. Why the code runs unchanged instead of being translated is in `DECISIONS.md`.
 
 ## The Northwind tiers: test fixtures
 
@@ -71,10 +82,10 @@ The pipeline, in order:
 3. **Model picks (optional).** The AI SDK asks a model, through AI Gateway, to pick one allowed treatment for each row that is not locked or reused.
 4. **Validate.** Every pick is checked against the row. Invalid picks get one repair attempt; after that the row falls back to the rules default.
 5. **Human choices.** A person can override any row. Choices are replayed if they are still on the row's menu.
-6. **Generate.** Plain code builds `vercel.json`, the firewall rules, caching notes, to-dos and the rollout.
-7. **Invariants.** Ten checks run on the result: coverage, allowed set, grounding, capability ids, constraints, TTLs, origins, schema, diff discipline and secrets.
+6. **Generate.** Plain code builds `vercel.json`, `middleware.js` for a carried CloudFront Function, the firewall rules, caching notes, to-dos and the rollout.
+7. **Invariants.** Eleven checks run on the result: coverage, allowed set, grounding, capability ids, constraints, TTLs, origins, schema, diff discipline, secrets, and that no edge function is dropped from a path Vercel serves.
 
-What the model sees: a summary of each behavior (path pattern, origin id and kind, region, origin path, protocol, TTLs, methods, edge function names, Origin Shield region, failover members, response header names, custom header names), the user's note, the active constraints and the capability list. It never sees an origin's domain name, a header value or the distribution comment.
+What the model sees: a summary of each behavior (path pattern, origin id and kind, region, origin path, protocol, TTLs, methods, edge function names, Origin Shield region, failover members, response header names, custom header names), the user's note, the active constraints and the capability list. It never sees an origin's domain name, a header value, function code or the distribution comment.
 
 What the model may do: choose one treatment from the row's `allowed` list. It may always choose `decide`. It may choose another non-default treatment only by copying a verbatim snippet (at least 12 characters) of the user's note. It cites capability ids from a fixed list. A quote shows the model did not invent the user's words; it does not show the inference is right, which is why a person confirms.
 
@@ -121,6 +132,7 @@ npm run lint
 npm run evals                   # score the rules against the answer keys (no network)
 npm run evals -- --model        # add the model; needs AI Gateway access
 npm run check-submission        # fails on unfilled placeholders and secret-shaped strings
+npm run parity -- --cloudfront <url> --vercel <url>   # compare CloudFront and the mirror, path by path
 ```
 
 Without credentials the app runs in rules-only mode. Environment variables:
@@ -140,8 +152,8 @@ Without credentials the app runs in rules-only mode. Environment variables:
 ```
 src/app/             pages (Assess, Customer overview, Evals) and the API routes
 src/components/      workbench, route table, output tabs, diagrams
-src/lib/cloudfront/  configuration types, normalizer, managed cache policy table
-src/lib/engine/      rules, verdict validation, plan generator, invariants, pipeline
+src/lib/cloudfront/  configuration types, normalizer, managed cache policy table, function code check
+src/lib/engine/      rules, verdict validation, plan generator, middleware generator, invariants, pipeline
 src/lib/ai/          AI SDK picker, prompts, schemas, model routing
 src/lib/aws/         read-only CloudFront reader over Vercel OIDC
 src/lib/api/         request handling, testable without a server
@@ -152,7 +164,7 @@ data/scenarios/      test and eval fixtures: the three Northwind tiers and the p
 data/keys/           hand-written answer keys for the evals
 data/evals/          committed eval reports
 aws/                 read and trust policies; aws/northwind/ holds what the sandbox script uploads
-scripts/             evals runner, submission check
+scripts/             evals runner, submission check, parity check
 tests/               vitest
 ```
 
