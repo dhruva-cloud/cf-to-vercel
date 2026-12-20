@@ -238,6 +238,11 @@ What differs, and why:
   any middleware runs; CloudFront hands that path to the function. The parity check reports this as "near".
 - Vercel resolves `.` and `..` segments before the middleware sees the path. Browsers do this before sending
   anyway.
+- Vercel decodes percent-encoded letters in the query string before the middleware sees it: `?cat=%74ents`
+  reaches the function as `?cat=tents`, where CloudFront hands it over raw. The URL standard (RFC 3986) treats
+  the two as the same URL, and encoded `&` and `=` stay encoded, so parameters split the same way. The parity
+  check reports this as "near" after checking that CloudFront answers the decoded URL the same way. A function
+  that must answer the two the same on both platforms can decode the value itself.
 - Vercel matches `vercel.json` paths without regard to case, CloudFront's path patterns with it
   (`/IMG/x.png` does not match `/img/*` on CloudFront). The middleware knows CloudFront's order and sends such
   a request to the origin CloudFront would use.

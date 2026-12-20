@@ -14,8 +14,8 @@ Everything here was done in the sandbox where the code was written: two CPU core
 | Tests catch broken safety rules | 13 of 13 (12-10), 11 of 11 on the new logic (12-13) | Deliberate breakage, below |
 | Rules-only evals | 30/35 ideal, 35/35 acceptable, 0 unsafe | `npm run evals`, run more than once with identical results |
 | Model path | **Not run** | No credentials. Only mock models were used |
-| Live AWS and OIDC | **Not run** | Only a fake CloudFront client was used |
-| Deployment on Vercel | **Not run** | Nothing was deployed |
+| Live AWS and OIDC | Pass (2026-12-19) | The deployed tool read a live distribution and its CloudFront Function's code over OIDC. See "CloudFront Functions as middleware" |
+| Deployment on Vercel | Pass (2026-12-19) | The tool and the mirror project are deployed. `npm run parity` compared the mirror with CloudFront |
 
 ## What was run
 
@@ -29,7 +29,13 @@ Everything here was done in the sandbox where the code was written: two CPU core
 - The Northwind function on tier 1's default behavior answers 30 recorded paths exactly as the sandbox CloudFront distribution did: status, `Location` and `x-nw-edge-rule`, including `//tents`, `/T%65nts`, `/?cat=tents&cat=boots`, `/?CAT=tents` and `/API/Health`. The one deliberate exception is `/Img/x.png`, which the middleware sends to the origin itself (see `DECISIONS.md`, "Path matching").
 - A prototype of the adapter, run on the sandbox distribution's function with the real `@vercel/functions` 4.0.5, matched CloudFront on 28 of 29 paths. The 29th was `/HOME/../shop`, which the URL parser resolves before any code sees it.
 - `npm run parity` was run against the live distribution and the mirror before any middleware was deployed: 9 same, 19 different. Each difference was a function redirect the mirror did not have yet, plus `/Img/x.png` and `//tents` (Vercel's own 308).
-- Not verified: Vercel building `middleware.js` in a project without a framework; `vercel.json` rewrites applying after the middleware's `next()`; a middleware rewrite to an external origin; Vercel's handling of `%65` and similar escapes in the path; whether Vercel serves the deployed `package.json` and `middleware.js` as files at `/package.json` and `/middleware.js` instead of proxying those paths (`/vercel.json` is not served). Run `npm run parity` after the first deploy: its default list covers each of these.
+- After the first deploy, `npm run parity` (32 paths) found 30 answered as CloudFront answers them. That shows, on the deployment:
+  - Vercel builds a root `middleware.js` in a project without a framework.
+  - `vercel.json` rewrites still apply after the middleware's `next()`: `/` and `/img/x.png` answer 200.
+  - A middleware rewrite to an external origin works: `/Img/x.png` now answers 404, as on CloudFront.
+  - Paths reach the function undecoded: `/T%65nts` and `/%53hop`.
+  - `/package.json` and `/middleware.js` are proxied, not served as files.
+- The other two paths come from Vercel normalizing the URL before middleware runs. `//tents` gets Vercel's own 308. Percent-encoded letters in the query string are decoded: `?cat=%74ents`, `?cat=tent%73` and `?c%61t=tents` reach the function as `cat=tents`. Encoded `&`, `=` and `#` are not decoded, so parameters split the same way. The middleware never sees the raw query, so this stays a difference. `npm run parity` reports both as "near" after checking that CloudFront answers the normalized URL the same way.
 
 ### Browser
 
@@ -130,9 +136,9 @@ An earlier read of the Haiku 5.5 page said it ships with biology and cybersecuri
 None of these has been seen working. Each line says what that means and the quickest way to find out.
 
 1. **The real model path.** No model has ever run in this project. There is no evidence about accuracy, refusals, structured-output reliability through the Gateway, latency or cost. The cost figure in `DEPLOY.md` is an estimate: input tokens were approximated at 3.5 characters each, and output tokens were not measured. *Run `npm run evals -- --model` with a Gateway key, read every row where the model and the rules disagree, and commit the report.*
-2. **Live AWS reads and the OIDC exchange.** Only a fake client was used. The call shapes follow the SDK's types and the docs. *Follow `AWS_SETUP.md`, then open `/api/status` on the deployment.*
+2. **Live AWS errors.** On 2026-12-19 the deployed tool read a live distribution and its function's code over OIDC (see "CloudFront Functions as middleware"), but none of the fixed messages for a denied, missing or slow read was seen. *Remove a permission from the role and read the message.*
 3. **The Northwind sandbox script.** `npm run aws:northwind -- up` has never run against AWS. Whether CloudFront accepts the configs as written (the `.example` origin host, the Lambda@Edge runtime, the policy files) is not known; the configs are checked offline only. *`AWS_SETUP.md` step 1, then `status`, then `down`.*
-4. **Any Vercel deployment.** Nothing has been deployed, so Cache Components and partial prefetching in production, environment variable handling and the footer link are untested. *Deploy and click through the five-minute path in the README.*
+4. **The deployed tool beyond the mirror flow.** The tool and the mirror are deployed and were checked with `npm run parity`, but Cache Components and partial prefetching in production and the footer link were not looked at. *Click through the five-minute path in the README.*
 5. **The Firewall rate limit and the Gateway budget.** Both are documented in `DEPLOY.md`, and neither was exercised. The documents say a project budget counts this app's OIDC spend; that is from the docs, not from a deployment. *After the first model run, open the Budgets page and check that the project's spend moves.*
 6. **A real 402 from the Gateway.** The message mapping is tested with mock errors shaped like the documented response. *Set a budget of the minimum, spend it, and read the banner.*
 7. **Secure Compute for external rewrites, function `regions` against rewrites, and precedence between `routes` and rewrites.** The matrix says "not verified" for the first and the tool does not rely on any of them. *Ask Vercel, or test on a throwaway project.*

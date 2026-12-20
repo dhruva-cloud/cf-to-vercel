@@ -183,7 +183,9 @@ tests/               vitest
 
 Checked in the build environment: types, lint, the test suite, the production build, every page and interaction in a real browser against the production build, a mutation check that the tests catch broken safety rules, and the rules-only evals. Details are in `VERIFICATION_LOG.md`.
 
-Not checked: the real model path (the build environment had no model credentials, so only mock models were used), live AWS reads and OIDC, any Vercel deployment, and the Northwind sandbox script against AWS. The log lists these, and the page at `/evals` says "Not run" for the model until `npm run evals -- --model` has been run.
+Not checked: the real model path (the build environment had no model credentials, so only mock models were used) and the Northwind sandbox script against AWS. The log lists these, and the page at `/evals` says "Not run" for the model until `npm run evals -- --model` has been run.
+
+Checked on the deployment, on 2026-12-19: the tool read a live distribution over OIDC and deployed the mirror with the generated middleware. `npm run parity` found 30 of 32 paths answered as CloudFront answers them. The other two come from Vercel normalizing the URL before middleware runs: its own 308 for `//tents`, and decoding `%74` to `t` in the query string.
 
 ## How this was built
 

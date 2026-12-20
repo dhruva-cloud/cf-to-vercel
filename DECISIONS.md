@@ -94,10 +94,10 @@ What it costs:
 - The middleware runs on every request to the project and is billed as function usage.
 - On Vercel the code runs as Node.js, without CloudFront's sandbox (about 1 ms of compute, 10 KB of code, no network access). Whoever can publish the function can change what the middleware does.
 - Code that holds anything credential-shaped is set aside whole: it is not shown, carried or deployed.
-- Vercel answers `//path` with its own 308 before middleware runs, and resolves `..` segments.
+- Vercel normalizes the URL before middleware runs. It answers `//path` with its own 308, resolves `..` segments, and decodes percent-encoded letters in the query string: `?cat=%74ents` reaches the function as `?cat=tents`, where CloudFront passes it raw.
 - A viewer-response function, Lambda@Edge or KeyValueStore keeps its path a decision.
 
-The tests compare the generated middleware with what CloudFront answered for 30 recorded paths, and `npm run parity` compares a real deployment with CloudFront.
+The tests compare the generated middleware with what CloudFront answered for 30 recorded paths, and `npm run parity` compares a real deployment with CloudFront. On the first deployment (2026-12-19), 30 of its 32 paths were answered the same; the other two were the slash and query normalizations above.
 
 ### A response headers policy becomes `headers` entries only on proxied paths
 
