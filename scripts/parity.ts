@@ -16,9 +16,13 @@
  * sent as written, so "//tents" and "/T%65nts" reach both sides unchanged. The one exception is a path with "." or
  * ".." segments: the URL parser resolves those before sending, so such paths are skipped.
  *
- * One difference is expected and reported as "near" without failing the check: Vercel answers a path with repeated
- * slashes with its own 308 redirect to the merged path before any middleware runs. When CloudFront also sends that
- * path permanently (301 or 308) to the same place, the two count as near.
+ * Two differences come from Vercel normalizing the URL before any middleware runs. They are reported as "near", with
+ * the reason, and do not fail the check:
+ *  - Vercel answers a path with repeated slashes with its own 308 redirect to the merged path. Near when CloudFront
+ *    also sends that path permanently (301 or 308) to the same place.
+ *  - Vercel decodes percent-encoded letters in the query string, so a function sees "?cat=tents" for "?cat=%74ents".
+ *    The URL standard (RFC 3986) treats the two as the same URL; CloudFront passes the query raw. Near when CloudFront
+ *    answers the decoded URL the way Vercel answered, which costs one more request to CloudFront.
  */
 import { readFileSync } from "node:fs";
 
@@ -180,17 +184,31 @@ function same(a: Answer, b: Answer): boolean {
   return a.ok && b.ok && a.status === b.status && a.location === b.location && JSON.stringify(a.headers) === JSON.stringify(b.headers);
 }
 
-/** Vercel's own 308 for a path with repeated slashes, where CloudFront also redirects permanently to the same place. */
-function near(path: string, cf: Answer, vc: Answer): boolean {
-  return (
-    path.split("?")[0].includes("//") &&
-    cf.ok &&
-    vc.ok &&
-    vc.status === 308 &&
-    (cf.status === 301 || cf.status === 308) &&
-    cf.location !== null &&
-    cf.location === vc.location
-  );
+/** Characters RFC 3986 lets a URL carry percent-encoded or not without changing what it means. */
+const UNRESERVED = /^[A-Za-z0-9\-._~]$/;
+
+/** The path with those characters decoded in its query string, as Vercel decodes them before the middleware runs. */
+function decodeUnreservedInQuery(path: string): string {
+  const i = path.indexOf("?");
+  if (i < 0) return path;
+  const query = path.slice(i + 1).replace(/%([0-9A-Fa-f]{2})/g, (escape, hex: string) => {
+    const c = String.fromCharCode(parseInt(hex, 16));
+    return UNRESERVED.test(c) ? c : escape;
+  });
+  return path.slice(0, i + 1) + query;
+}
+
+/** Why the two answers differ, when Vercel's own URL normalization explains it; undefined when nothing does. */
+async function nearReason(path: string, cf: Answer, vc: Answer, opts: Options): Promise<string | undefined> {
+  const permanent = cf.ok && (cf.status === 301 || cf.status === 308);
+  if (path.split("?")[0].includes("//") && permanent && vc.ok && vc.status === 308 && cf.location !== null && cf.location === vc.location) {
+    return "Vercel merges repeated slashes itself";
+  }
+  const decoded = decodeUnreservedInQuery(path);
+  if (decoded !== path && same(await ask(opts.cloudfront, decoded, opts.headers), vc)) {
+    return `Vercel decodes %-encoded letters in the query; CloudFront answers ${decoded} the same way`;
+  }
+  return undefined;
 }
 
 async function main() {
@@ -211,9 +229,12 @@ async function main() {
     if (same(cf, vc)) {
       matched++;
       console.log(`same  ${path.padEnd(width)}  ${describe(cf)}`);
-    } else if (near(path, cf, vc)) {
+      continue;
+    }
+    const reason = await nearReason(path, cf, vc, opts);
+    if (reason) {
       nearly++;
-      console.log(`near  ${path.padEnd(width)}  cloudfront: ${describe(cf)}   vercel: ${describe(vc)}   (Vercel merges repeated slashes itself)`);
+      console.log(`near  ${path.padEnd(width)}  cloudfront: ${describe(cf)}   vercel: ${describe(vc)}   (${reason})`);
     } else {
       differed++;
       console.log(`DIFF  ${path.padEnd(width)}  cloudfront: ${describe(cf)}   vercel: ${describe(vc)}`);
