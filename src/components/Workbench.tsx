@@ -477,6 +477,9 @@ export function Workbench() {
         ) : null}
 
         <div className="field">
+          {form.mode === "aws" && mirrorConfigured ? (
+            <p className="hint">Constraints and your picks shape the plan, not the mirror.</p>
+          ) : null}
           <label htmlFor={`${uid}-note`}>Context note</label>
           <textarea
             id={`${uid}-note`}

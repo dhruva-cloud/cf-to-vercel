@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeDistribution } from "../src/lib/cloudfront/normalize";
-import { analyzeBehaviors } from "../src/lib/engine/rules";
+import { analyzeBehaviors, optionOf } from "../src/lib/engine/rules";
 import type { ModelPick, Row } from "../src/lib/engine/types";
 import { quoteInNote, rulesVerdict, validatePicks } from "../src/lib/engine/verdicts";
 import { behavior, customOrigin, distConfig, s3Origin } from "./helpers";
@@ -132,5 +132,27 @@ describe("rulesVerdict", () => {
     const v = rulesVerdict(locked, "constraint");
     expect(v).toMatchObject({ treatment: "stays", source: "constraint", because: ["keep-s3-content-in-aws"] });
     expect(v.rationale).toMatch(/keep-s3-content-in-aws/);
+  });
+});
+
+describe("optionOf", () => {
+  // The route table describes this option as the tool's choice. It once showed the rules' suggestion
+  // instead, so a row the model moved to "moves" read "Tool's choice: Moves to Vercel" above a hint
+  // about proxying.
+  it("follows the model when a note quote moves the row away from the rules' suggestion", () => {
+    const note = "We are rebuilding the storefront as a Next.js app on Vercel this quarter.";
+    const moved = pick({ rowId: "default", treatment: "moves", noteQuote: "rebuilding the storefront as a Next.js app" });
+    const { verdicts, issues } = validatePicks([albRow], [moved], note);
+    expect(issues).toEqual([]);
+    expect(albRow.suggestedOption).toBe("proxy-via-rewrite");
+    expect(optionOf(albRow, verdicts[0])).toMatchObject({ id: "move-app-to-vercel", treatment: "moves" });
+  });
+
+  it("uses the verdict's own option, then the treatment's default, then the suggestion while undecided", () => {
+    expect(optionOf(albRow, { treatment: "moves", option: "move-app-to-vercel" })?.id).toBe("move-app-to-vercel");
+    expect(optionOf(albRow, { treatment: "proxied" })?.id).toBe("proxy-via-rewrite");
+    expect(optionOf(albRow, { treatment: "stays" })?.id).toBe("keep-in-aws");
+    expect(optionOf(albRow, { treatment: "decide" })?.id).toBe("proxy-via-rewrite");
+    expect(optionOf(albRow, rulesVerdict(albRow, "rules"))?.id).toBe("proxy-via-rewrite");
   });
 });
