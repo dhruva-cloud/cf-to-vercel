@@ -5,8 +5,7 @@ import { describe, expect, it } from "vitest";
 /**
  * The files in aws/ are what a person copies into their own AWS account. They cannot be run against
  * AWS from the build environment, so these tests check what can be checked offline: that the policies
- * stay as narrow as AWS_SETUP.md says they are. The Northwind sandbox configs are checked in
- * tests/aws-northwind.test.ts.
+ * stay as narrow as AWS_SETUP.md says they are.
  */
 
 const read = (name: string) => JSON.parse(readFileSync(join(__dirname, "..", "aws", name), "utf8"));
