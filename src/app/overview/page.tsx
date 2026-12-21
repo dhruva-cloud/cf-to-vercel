@@ -8,6 +8,7 @@ import { assess } from "@/lib/engine/assess";
 import { KIND_LABEL } from "@/lib/engine/rules";
 import type { Assessment } from "@/lib/engine/types";
 import type { EvalReport } from "@/lib/evals/run";
+import { REPO_URL } from "@/lib/repo";
 import { NORTHWIND, assessInputFor } from "@/lib/scenarios";
 import baselineJson from "../../../data/evals/rules-only.json";
 import modelJson from "../../../data/evals/model.json";
@@ -87,7 +88,6 @@ const SECTIONS = [
 
 export default async function OverviewPage() {
   const [a, what] = await Promise.all([plan(), whatIfs()]);
-  const repo = process.env.NEXT_PUBLIC_REPO_URL;
   const originOf = (id: string) => a.dist.origins.find((o) => o.id === id);
   const middleware = a.plan.middleware!.files.find((f) => f.path === "middleware.js");
   const settled = baseline.totals.rows - baseline.totals.overEscalated;
@@ -395,7 +395,7 @@ export default async function OverviewPage() {
             <dd>This site. The Assess page is the tool.</dd>
             <dt>Repository</dt>
             <dd>
-              {repo ? <a href={repo}>{repo}</a> : <span className="fill">Add the public GitHub URL</span>}
+              <a href={REPO_URL}>{REPO_URL}</a>
             </dd>
             <dt>Sign-in</dt>
             <dd>

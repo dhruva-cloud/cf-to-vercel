@@ -13,7 +13,7 @@ The steps between this repository and a submission. Nothing in this file is priv
 ## 2. Make it real
 
 - [ ] Follow `AWS_SETUP.md` (open the CloudFront account-verification case early if the AWS account is new), then `DEPLOY.md`.
-- [ ] Set `NEXT_PUBLIC_REPO_URL`. If it is unset, section 4 of the Customer overview shows an "Add the public GitHub URL" placeholder, so look at the deployed page.
+- [ ] Check the repository link in section 4 of the Customer overview and in the footer on the deployed site. It defaults to https://github.com/dhruva-cloud/cf-to-vercel; set `NEXT_PUBLIC_REPO_URL` only if the repository moves.
 - [ ] Run `npm run evals -- --model` with a Gateway key and read the report. Look at every row where the model and the rules disagree. Commit `data/evals/model.json`. Until you do, the Evals page says the model was not run.
 - [ ] Set the Firewall rate limit and the Gateway project budget, and check both (`DEPLOY.md` section 5). Switch the model off with `DEMO_MODEL_ENABLED=false` once, to see the rules-only demo.
 - [ ] Work through "Not verified" in `VERIFICATION_LOG.md` and write down what you observe. Several items there are things an interviewer could ask about.

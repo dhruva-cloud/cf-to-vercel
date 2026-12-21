@@ -145,7 +145,7 @@ Without credentials the app runs in rules-only mode. Environment variables:
 | `AWS_ROLE_ARN` | Enables *Live AWS* reads. See `AWS_SETUP.md`. |
 | `DEMO_DISTRIBUTION_IDS` | Optional allowlist of up to 5 distribution ids. Without it, the tool lists what the role can see (needs `cloudfront:ListDistributions`). |
 | `MIRROR_VERCEL_TOKEN`, `MIRROR_VERCEL_TEAM`, `MIRROR_PROJECT` | Enable *Deploy to Vercel*. See `AWS_SETUP.md`, step 5. |
-| `NEXT_PUBLIC_REPO_URL` | Shown in the footer and on the Customer overview page. |
+| `NEXT_PUBLIC_REPO_URL` | Optional. Replaces the repository link in the footer and on the Customer overview, which defaults to this repository. |
 
 ## Where things are
 

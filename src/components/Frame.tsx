@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { REPO_URL } from "@/lib/repo";
 
 export type PageId = "tool" | "overview" | "evals";
 
@@ -11,7 +12,6 @@ const NAV: { id: PageId; href: string; label: string }[] = [
 
 /** Page chrome shared by every route. A server component: the active page is passed in, not read from the URL. */
 export function Frame({ current, children }: { current: PageId; children: ReactNode }) {
-  const repo = process.env.NEXT_PUBLIC_REPO_URL;
   return (
     <div className="shell">
       <header className="topbar">
@@ -33,7 +33,7 @@ export function Frame({ current, children }: { current: PageId; children: ReactN
           This tool reads configuration and suggests changes. It never changes anything in AWS; Deploy to Vercel
           publishes only to a separate mirror project.
         </span>
-        {repo ? <a href={repo}>Source on GitHub</a> : null}
+        <a href={REPO_URL}>Source on GitHub</a>
       </footer>
     </div>
   );

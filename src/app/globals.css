@@ -1035,14 +1035,6 @@ details.checks-box .checks-list {
     display: block;
   }
 }
-.fill {
-  background: var(--decide-wash);
-  border: 1px dashed var(--decide);
-  border-radius: 3px;
-  padding: 0 6px;
-  color: var(--decide);
-  font-size: 0.9375em;
-}
 .diagram {
   margin: 12px 0 20px;
   background: var(--paper);
