@@ -4,7 +4,7 @@ import { checkFunctionCode } from "../src/lib/cloudfront/function-code";
 import { applyHumanChoice, assess, type Picker } from "../src/lib/engine/assess";
 import { checkInvariants, type InvariantInput } from "../src/lib/engine/invariants";
 import type { Assessment } from "../src/lib/engine/types";
-import { items, NW_FUNCTION, tier1WithFunction } from "./helpers";
+import { items, NW_FUNCTION, northwindLive } from "./helpers";
 
 const rowOf = (a: Assessment) => a.rows.find((r) => r.id === "default")!;
 const verdictOf = (a: Assessment) => a.verdicts.find((v) => v.rowId === "default")!;
@@ -19,9 +19,9 @@ const input = (a: Assessment, over: Partial<InvariantInput> = {}): InvariantInpu
 });
 const failing = (i: InvariantInput) => checkInvariants(i).filter((r) => !r.ok).map((r) => r.id);
 
-/** Tier 1 with more function associations on the default behavior, to test paths that cannot be carried. */
+/** The Northwind storefront with more function associations on its default behavior, to test paths that cannot be carried. */
 function withAssociations(extra: { functions?: unknown[]; lambdas?: unknown[] }) {
-  const base = tier1WithFunction();
+  const base = northwindLive();
   const def = base.config.DistributionConfig.DefaultCacheBehavior;
   const own = (def.FunctionAssociations as { Items: unknown[] }).Items;
   def.FunctionAssociations = items([...own, ...(extra.functions ?? [])]);
@@ -31,7 +31,7 @@ function withAssociations(extra: { functions?: unknown[]; lambdas?: unknown[] })
 
 describe("a viewer-request CloudFront Function whose code was read from AWS", () => {
   it("runs as middleware, so its path is judged by its origin: proxied, citing Routing Middleware", async () => {
-    const a = await assess(tier1WithFunction());
+    const a = await assess(northwindLive());
     const row = rowOf(a);
     expect(row.ruleDefault).toBe("proxied");
     expect(row.facts.join(" ")).toMatch(/"nw-viewer-request" \(cloudfront-function, viewer-request\); its code was read from AWS and runs unchanged/);
@@ -44,7 +44,7 @@ describe("a viewer-request CloudFront Function whose code was read from AWS", ()
 
   it("keeps the path a decision when the code cannot run unchanged, and says why", async () => {
     const code = `import cf from 'cloudfront';\n${NW_FUNCTION}`;
-    const a = await assess(tier1WithFunction({ code, problems: checkFunctionCode(code) }));
+    const a = await assess(northwindLive({ code, problems: checkFunctionCode(code) }));
     expect(rowOf(a).ruleDefault).toBe("decide");
     expect(rowOf(a).risks.join(" ")).toMatch(/cannot run unchanged as Vercel middleware: It uses CloudFront's own module/);
     expect(a.plan.middleware).toBeUndefined();
@@ -52,12 +52,12 @@ describe("a viewer-request CloudFront Function whose code was read from AWS", ()
   });
 
   it("keeps the path a decision when the code was not read: pasted JSON, or AWS refused to return it", async () => {
-    const pasted = await assess(tier1WithFunction({ read: false }));
+    const pasted = await assess(northwindLive({ read: false }));
     expect(rowOf(pasted).ruleDefault).toBe("decide");
     expect(rowOf(pasted).facts.join(" ")).toMatch(/its code is not in the config/);
 
     const denied = await assess({
-      ...tier1WithFunction(),
+      ...northwindLive(),
       resolvedFunctions: { "nw-viewer-request": { problems: ["AWS denied reading its code. Allow cloudfront:GetFunction on the function."] } },
     });
     expect(rowOf(denied).ruleDefault).toBe("decide");
@@ -85,7 +85,7 @@ describe("a viewer-request CloudFront Function whose code was read from AWS", ()
   });
 
   it("a function attached at viewer-response alone gets no code, so nothing is carried", async () => {
-    const a = await assess(tier1WithFunction({ eventType: "viewer-response" }));
+    const a = await assess(northwindLive({ eventType: "viewer-response" }));
     expect(rowOf(a).ruleDefault).toBe("decide");
     expect(a.plan.middleware).toBeUndefined();
   });
@@ -93,17 +93,17 @@ describe("a viewer-request CloudFront Function whose code was read from AWS", ()
 
 describe("invariant 11: no edge function is dropped from a path Vercel serves", () => {
   it("fails when a carried function is missing from middleware.js, or a path is proxied without its function", async () => {
-    const a = await assess(tier1WithFunction());
+    const a = await assess(northwindLive());
     expect(failing(input(a))).toEqual([]);
     expect(failing(input(a, { plan: { ...a.plan, middleware: undefined } }))).toEqual(["edge-functions"]);
 
-    const pasted = await assess(tier1WithFunction({ read: false }));
+    const pasted = await assess(northwindLive({ read: false }));
     const proxied = pasted.verdicts.map((v) => (v.rowId === "default" ? { ...v, treatment: "proxied" as const } : v));
     expect(failing(input(pasted, { verdicts: proxied }))).toContain("edge-functions");
   });
 
   it("holds after a person moves the app to Vercel or keeps it in AWS", async () => {
-    const a = await assess(tier1WithFunction());
+    const a = await assess(northwindLive());
     const moved = applyHumanChoice(a, "default", "move-app-to-vercel");
     expect(verdictOf(moved).treatment).toBe("moves");
     expect(moved.plan.middleware?.patterns).toEqual(["*"]);
@@ -130,7 +130,7 @@ describe("function code and the model", () => {
         return { verdicts: [], failed: args.rows.map((r) => ({ rowId: r.id, problem: "test" })), attempts: 1 };
       },
     };
-    const a = await assess(tier1WithFunction({ code: marked }), { picker });
+    const a = await assess(northwindLive({ code: marked }), { picker });
     expect(seen.length).toBeGreaterThan(0);
     for (const s of seen) expect(s).not.toMatch(new RegExp(`${MARKER}|OLD_CATEGORY|statusCode`));
     expect(buildPrompt(a.rows, a.note, [])).not.toContain(MARKER);
@@ -139,8 +139,8 @@ describe("function code and the model", () => {
   });
 
   it("a code change counts as a config change, so model picks from before it are not reused", async () => {
-    const before = await assess(tier1WithFunction());
-    const after = await assess(tier1WithFunction({ code: marked }));
+    const before = await assess(northwindLive());
+    const after = await assess(northwindLive({ code: marked }));
     expect(after.meta.snapshot.configHash).not.toBe(before.meta.snapshot.configHash);
   });
 });

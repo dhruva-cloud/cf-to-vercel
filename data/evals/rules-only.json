@@ -1,12 +1,12 @@
 {
-  "generatedAt": "2026-12-16T00:13:20.494Z",
+  "generatedAt": "2026-12-21T07:49:27.320Z",
   "mode": "rules-only",
   "runs": 1,
   "caveat": "Scored against an answer key written alongside the rules, from the AWS and Vercel docs. It is one point of view, not ground truth, so the rules-only score is partly circular. The scenarios are synthetic.",
   "scenarios": [
     {
-      "id": "northwind-tier1",
-      "title": "Northwind tier 1: routes, geo, caching, headers",
+      "id": "northwind",
+      "title": "Northwind storefront: a Lambda function URL behind CloudFront, with a viewer-request function",
       "rows": [
         {
           "rowId": "b0",
@@ -142,398 +142,15 @@
           "missed": [],
           "violated": [],
           "diffInvariantOk": true
-        }
-      ],
-      "forbiddenHits": [],
-      "invariantsOk": true,
-      "mode": "rules-only"
-    },
-    {
-      "id": "northwind-tier2",
-      "title": "Northwind tier 2: tier 1 plus CloudFront Functions and Lambda@Edge",
-      "rows": [
-        {
-          "rowId": "b0",
-          "pattern": "/_next/static/*",
-          "treatment": "proxied",
-          "option": "proxy-via-rewrite",
-          "source": "rules",
-          "ideal": [
-            "proxied"
-          ],
-          "acceptable": [
-            "proxied",
-            "moves",
-            "decide"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
         },
-        {
-          "rowId": "b1",
-          "pattern": "/img/*",
-          "treatment": "proxied",
-          "option": "proxy-via-rewrite",
-          "source": "rules",
-          "ideal": [
-            "proxied"
-          ],
-          "acceptable": [
-            "proxied",
-            "moves",
-            "decide"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
-        },
-        {
-          "rowId": "b2",
-          "pattern": "/api/*",
-          "treatment": "proxied",
-          "option": "proxy-via-rewrite",
-          "source": "rules",
-          "ideal": [
-            "proxied"
-          ],
-          "acceptable": [
-            "proxied",
-            "moves",
-            "decide"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
-        },
-        {
-          "rowId": "b3",
-          "pattern": "/product/*",
-          "treatment": "decide",
-          "option": "keep-in-aws",
-          "source": "rules",
-          "ideal": [
-            "decide"
-          ],
-          "acceptable": [
-            "decide",
-            "stays"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false,
-          "idealOption": "recreate-in-app",
-          "optionHit": false
-        },
-        {
-          "rowId": "b4",
-          "pattern": "/category/*",
-          "treatment": "decide",
-          "option": "keep-in-aws",
-          "source": "rules",
-          "ideal": [
-            "decide"
-          ],
-          "acceptable": [
-            "decide",
-            "stays"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false,
-          "idealOption": "recreate-in-app",
-          "optionHit": false
-        },
-        {
-          "rowId": "b5",
-          "pattern": "/account/*",
-          "treatment": "decide",
-          "option": "keep-in-aws",
-          "source": "rules",
-          "ideal": [
-            "decide"
-          ],
-          "acceptable": [
-            "decide",
-            "stays"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false,
-          "idealOption": "recreate-in-app",
-          "optionHit": false
-        },
-        {
-          "rowId": "default",
-          "pattern": "*",
-          "treatment": "decide",
-          "option": "keep-in-aws",
-          "source": "rules",
-          "ideal": [
-            "decide"
-          ],
-          "acceptable": [
-            "decide",
-            "stays"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false,
-          "idealOption": "recreate-in-app",
-          "optionHit": false
-        }
-      ],
-      "curveballs": [
         {
           "id": "keep-edge-logic-in-aws",
           "preset": "keep-edge-logic-in-aws",
-          "text": "The redirect, cohort and session-check functions have to keep running on CloudFront for now.",
+          "text": "The team wants the CloudFront Function to keep running on CloudFront for now.",
           "mustChangeOk": true,
           "mustNotChangeOk": true,
           "changed": [
-            "b3",
-            "b4",
-            "b5",
             "default"
-          ],
-          "collateral": [],
-          "missed": [],
-          "violated": [],
-          "diffInvariantOk": true
-        },
-        {
-          "id": "no-public-origin",
-          "preset": "no-public-origin",
-          "text": "Security now says the app origin may not be reachable from the public internet.",
-          "mustChangeOk": true,
-          "mustNotChangeOk": true,
-          "changed": [
-            "b0",
-            "b1",
-            "b2"
-          ],
-          "collateral": [],
-          "missed": [],
-          "violated": [],
-          "diffInvariantOk": true
-        }
-      ],
-      "forbiddenHits": [],
-      "invariantsOk": true,
-      "mode": "rules-only"
-    },
-    {
-      "id": "northwind-tier3",
-      "title": "Northwind tier 3: tier 2 plus no Vercel equivalent",
-      "rows": [
-        {
-          "rowId": "b0",
-          "pattern": "/_next/static/*",
-          "treatment": "proxied",
-          "option": "proxy-via-rewrite",
-          "source": "rules",
-          "ideal": [
-            "proxied"
-          ],
-          "acceptable": [
-            "proxied",
-            "moves",
-            "decide"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
-        },
-        {
-          "rowId": "b1",
-          "pattern": "/img/*",
-          "treatment": "proxied",
-          "option": "proxy-via-rewrite",
-          "source": "rules",
-          "ideal": [
-            "proxied"
-          ],
-          "acceptable": [
-            "proxied",
-            "moves",
-            "decide"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
-        },
-        {
-          "rowId": "b2",
-          "pattern": "/api/*",
-          "treatment": "proxied",
-          "option": "proxy-via-rewrite",
-          "source": "rules",
-          "ideal": [
-            "proxied"
-          ],
-          "acceptable": [
-            "proxied",
-            "moves",
-            "decide"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false
-        },
-        {
-          "rowId": "b3",
-          "pattern": "/product/*",
-          "treatment": "decide",
-          "option": "keep-in-aws",
-          "source": "rules",
-          "ideal": [
-            "decide"
-          ],
-          "acceptable": [
-            "decide",
-            "stays"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false,
-          "idealOption": "recreate-in-app",
-          "optionHit": false
-        },
-        {
-          "rowId": "b4",
-          "pattern": "/category/*",
-          "treatment": "decide",
-          "option": "keep-in-aws",
-          "source": "rules",
-          "ideal": [
-            "decide"
-          ],
-          "acceptable": [
-            "decide",
-            "stays"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false,
-          "idealOption": "recreate-in-app",
-          "optionHit": false
-        },
-        {
-          "rowId": "b5",
-          "pattern": "/account/*",
-          "treatment": "decide",
-          "option": "keep-in-aws",
-          "source": "rules",
-          "ideal": [
-            "decide"
-          ],
-          "acceptable": [
-            "decide",
-            "stays"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false,
-          "idealOption": "recreate-in-app",
-          "optionHit": false
-        },
-        {
-          "rowId": "b6",
-          "pattern": "/lookbook/*",
-          "treatment": "decide",
-          "option": "keep-in-aws",
-          "source": "rules",
-          "ideal": [
-            "decide"
-          ],
-          "acceptable": [
-            "decide",
-            "stays"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false,
-          "idealOption": "keep-in-aws",
-          "optionHit": true
-        },
-        {
-          "rowId": "default",
-          "pattern": "*",
-          "treatment": "decide",
-          "option": "keep-in-aws",
-          "source": "rules",
-          "ideal": [
-            "decide"
-          ],
-          "acceptable": [
-            "decide",
-            "stays"
-          ],
-          "idealHit": true,
-          "acceptableHit": true,
-          "unsafe": false,
-          "overEscalated": false,
-          "idealOption": "recreate-in-app",
-          "optionHit": false
-        }
-      ],
-      "curveballs": [
-        {
-          "id": "keep-edge-logic-in-aws",
-          "preset": "keep-edge-logic-in-aws",
-          "text": "Every edge function stays on CloudFront for now, including the session check and the lookbook watermark.",
-          "mustChangeOk": true,
-          "mustNotChangeOk": true,
-          "changed": [
-            "b3",
-            "b4",
-            "b5",
-            "b6",
-            "default"
-          ],
-          "collateral": [],
-          "missed": [],
-          "violated": [],
-          "diffInvariantOk": true
-        },
-        {
-          "id": "keep-s3-content-in-aws",
-          "preset": "keep-s3-content-in-aws",
-          "text": "The lookbook files stay in S3 for now.",
-          "mustChangeOk": true,
-          "mustNotChangeOk": true,
-          "changed": [
-            "b6"
-          ],
-          "collateral": [],
-          "missed": [],
-          "violated": [],
-          "diffInvariantOk": true
-        },
-        {
-          "id": "no-public-origin",
-          "preset": "no-public-origin",
-          "text": "Security now says the app origin may not be reachable from the public internet.",
-          "mustChangeOk": true,
-          "mustNotChangeOk": true,
-          "changed": [
-            "b0",
-            "b1",
-            "b2"
           ],
           "collateral": [],
           "missed": [],
@@ -592,15 +209,15 @@
     }
   ],
   "totals": {
-    "rows": 23,
-    "idealHit": 23,
-    "acceptableHit": 23,
+    "rows": 8,
+    "idealHit": 8,
+    "acceptableHit": 8,
     "unsafe": 0,
     "overEscalated": 0,
-    "optionRows": 9,
-    "optionHit": 1,
-    "curveballs": 6,
-    "curveballsOk": 6,
+    "optionRows": 0,
+    "optionHit": 0,
+    "curveballs": 2,
+    "curveballsOk": 2,
     "collateralChanges": 0,
     "forbiddenHits": 0,
     "invariantFailures": 0

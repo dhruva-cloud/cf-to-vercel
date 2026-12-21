@@ -163,6 +163,14 @@ export async function handleDeploy(req: Request, deps: Deps): Promise<Response> 
     });
     const failed = a.invariants.filter((i) => !i.ok);
     if (failed.length) return fail(422, `Not deployed: a safety check failed (${clean(failed[0].title, 120)}).`);
+    // Undecided paths are left out of vercel.json. Without the catch-all, the mirror would answer 404 for most
+    // paths, and this deployment would replace one that worked, so nothing is deployed.
+    if (a.verdicts.find((v) => v.rowId === "default")?.treatment === "decide") {
+      return fail(
+        422,
+        "Not deployed: the default path (*) needs a decision, so the mirror would answer 404 for most paths. The mirror stays as it is. The * row in the tool says why.",
+      );
+    }
     if (!a.plan.vercelJson.rewrites && !a.plan.vercelJson.redirects) {
       return fail(422, "Not deployed: this distribution produces no rewrites or redirects, so the mirror would serve nothing.");
     }

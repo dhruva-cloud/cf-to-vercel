@@ -40,7 +40,7 @@ What it does not prove: a quote shows the words are the user's. It does not show
 
 ### A path with failover is never proxied without a person seeing it
 
-A CloudFront origin group sends a path to a second origin when the first one answers with certain errors (500, 502, 503 or 504 in the Northwind tier 3). A rewrite in `vercel.json` has one destination, so proxying such a path would quietly drop the failover. The rules turn a failover row whose default would have been `proxied` into `decide`, suggest `keep-in-aws`, and leave `proxy-via-rewrite` on the menu for a person who accepts losing failover. The risk names both origins. The "no origin silently disappears" check covers the secondary origin too: it counts as kept only while its row stays or is undecided.
+A CloudFront origin group sends a path to a second origin when the first one answers with certain errors (for example 500, 502, 503 or 504). A rewrite in `vercel.json` has one destination, so proxying such a path would quietly drop the failover. The rules turn a failover row whose default would have been `proxied` into `decide`, suggest `keep-in-aws`, and leave `proxy-via-rewrite` on the menu for a person who accepts losing failover. The risk names both origins. The "no origin silently disappears" check covers the secondary origin too: it counts as kept only while its row stays or is undecided.
 
 Cost: more decisions on an estate that uses origin groups, which is the honest count. The sentence "a Vercel rewrite has one destination" is not an entry in the capability matrix, so the check that rejects unknown ids does not cover it. It rests on the `vercel.json` schema, where a rewrite takes a single `destination` and has no fallback or shield property (read 2026-12-13 at https://openapi.vercel.sh/vercel.json, the rewrite item only).
 
@@ -107,13 +107,13 @@ Cost: a live read does not fetch the policy. That needs a third read-only AWS ac
 
 ## The demo estate
 
-### Three Northwind tiers stand in for three live distributions
+### One saved distribution stands in for the live one
 
-The assessment has to be shown without waiting on AWS. Three bundled examples describe one fictional storefront at three levels: configuration only (tier 1), plus CloudFront Functions (tier 2), plus things with no Vercel equivalent (tier 3). They have the shape of `get-distribution-config` output, so the same code reads them as reads a live distribution, and the example list switches between them. Each has an answer key and its own curveballs.
+The assessment, the tests and the evals have to run without AWS. `data/scenarios/northwind.json` is a copy of the distribution the tool was built against, which runs in the author's sandbox account: six behaviors on a Lambda function URL, a country block, cache and security headers policies, and a viewer-request CloudFront Function on the default behavior. It has the shape of `get-distribution-config` output plus the policies and function code a live read fetches, so the same code reads it as reads the live distribution. The account id, hostname and policy ids are placeholders.
 
-The paths, security headers, cohort cache key and kinds of edge logic follow the author's own storefront lab. The configurations are invented, with a placeholder account id and `.example` hostnames, and nothing was read from AWS.
+Until 2026-12-20 the repository also had two larger tiers of the same storefront: CloudFront Functions and Lambda@Edge on the page paths, then failover to an S3 snapshot, Origin Shield, signed downloads and a WAF ACL, in front of an app on a VM. They described a setup that does not exist, so they were removed. Unit tests built from small configurations still cover the rules for everything they contained.
 
-Cost: a bundled example shows the tool's logic, not that it works on a real distribution. The live path in `AWS_SETUP.md` is still the route for that, and it was not exercised from the build sandbox. The keys for the three tiers were written after the rules, so their perfect score says the two agree, not that either is right.
+Cost: one distribution exercises few of the rules end to end. Failover, Origin Shield, signed content, Lambda@Edge and S3 origins appear only in unit tests and in the hostile configuration. The key was written after the rules, so its perfect score says the two agree, not that either is right.
 
 ## The interface
 
@@ -151,7 +151,7 @@ The bundled examples are invented, and the platform facts come from public docum
 
 ### The answer keys were written beside the rules, so the score is a regression check
 
-The examples and their answer keys were written by the same author as the rules. A rules-only score of 23 of 23 ideal and 23 of 23 acceptable shows that the rules do what their author meant. The Northwind rows were keyed with the rules in view, so a perfect score says nothing about accuracy. On 2026-12-15 the other synthetic examples (Acme Retail, a docs site, a media publisher and a private API) were removed so that the demo is only the three Northwind tiers; with them the score was 30 of 35 ideal, and the five rows that were not ideal were all in those examples. It does not show accuracy on real estates. The Evals page says so, and shows "Not run" for the model, because `npm run evals -- --model` has not been run (see `VERIFICATION_LOG.md`).
+The examples and their answer keys were written by the same author as the rules. A rules-only score of 8 of 8 ideal and 8 of 8 acceptable, with both added constraints handled, shows that the rules do what their author meant. The Northwind rows were keyed with the rules in view, so a perfect score says nothing about accuracy. The set has shrunk twice: on 2026-12-15 the other synthetic examples (Acme Retail, a docs site, a media publisher and a private API) were removed, when the score was 30 of 35 ideal and the five rows that were not ideal were all in those examples; on 2026-12-20 the two larger Northwind tiers were removed, when it was 23 of 23. It does not show accuracy on real estates. The Evals page says so, and shows "Not run" for the model, because `npm run evals -- --model` has not been run (see `VERIFICATION_LOG.md`).
 
 ### What "unsafe" means in the evals
 
@@ -162,13 +162,13 @@ A verdict is unsafe when it is decisive (not `decide`) and is not on the key's a
 - **Workflows.** Nothing in an assessment must outlive a request or wait for a person.
 - **Storage.** The tool keeps nothing between visits.
 - **Applying the plan.** The tool stops at text. An agent that applied changes would need approvals, audit and rollback, which is a different project.
-- **Translating edge function code.** A viewer-request CloudFront Function read live runs unchanged as middleware (see "What the tool emits"). Anything else with edge logic goes to a person, with "keep it on CloudFront" suggested: pasted configs (the code is not in them), Lambda@Edge, viewer-response functions and KeyValueStore. Northwind tier 2 shows this on three paths.
+- **Translating edge function code.** A viewer-request CloudFront Function read live runs unchanged as middleware (see "What the tool emits"). Anything else with edge logic goes to a person, with "keep it on CloudFront" suggested: pasted configs (the code is not in them), Lambda@Edge, viewer-response functions and KeyValueStore. Pasting the Northwind distribution shows this on its default path.
 
 ## If there were another week
 
 - Run the model evaluation, read every row where the model and the rules disagree, and write down who was right.
 - Replace the circular part of the evaluation with estates written by someone else.
 - Add a read-only MCP endpoint over the same engine, so an agent can call "analyze this distribution". It is a thin layer on the existing code and was left out to keep the demo to one idea.
-- Run viewer-response CloudFront Functions in the middleware too, on the response, so Northwind tier 2's page paths can be carried. Check them with `npm run parity` the same way.
+- Run viewer-response CloudFront Functions in the middleware too, on the response, so a path with one can be carried. Check them with `npm run parity` the same way.
 - Match `vercel.json` paths with CloudFront's case-sensitivity everywhere, not only on the paths the middleware runs on, for example with a capture group that keeps the path's case in the destination.
 - Read response headers policies on a live distribution (`GetResponseHeadersPolicy`, a third action for the read-only role), so the headers stop being a to-do.

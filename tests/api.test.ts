@@ -15,12 +15,13 @@ import {
 import { ModelUnavailableError, type Picker } from "../src/lib/engine/assess";
 import { rulesVerdict } from "../src/lib/engine/verdicts";
 import type { Assessment, PresetId } from "../src/lib/engine/types";
-import { getScenario } from "../src/lib/scenarios";
+import { NORTHWIND } from "../src/lib/scenarios";
 import { deployMirror, fingerprintOf, MirrorError, readMirrorEnv } from "../src/lib/vercel/mirror";
-import { CUSTOM_POLICY, NW_FUNCTION, smallEstate, tier1WithFunction } from "./helpers";
+import { CUSTOM_POLICY, NW_FUNCTION, smallEstate, northwindLive, northwindWithoutFunction } from "./helpers";
 
 const ID = "E1ABCDEFGHIJKL";
-const example = getScenario("northwind-tier3")!;
+// Posted as a pasted config: the function association is there, its code is not.
+const example = NORTHWIND;
 
 /** A fake CloudFront that answers GetDistribution, GetCachePolicy, GetResponseHeadersPolicy and GetFunction from memory. */
 function fakeAws(
@@ -108,7 +109,7 @@ describe("POST /api/assess: request validation", () => {
 
   it("no longer offers saved examples, and answers 400 with a readable message for a config that is not CloudFront", async () => {
     // The examples are test and eval fixtures now; the API reads live AWS or a pasted config only.
-    expect((await run({ source: { kind: "scenario", id: "northwind-tier1" } })).res.status).toBe(400);
+    expect((await run({ source: { kind: "scenario", id: "northwind" } })).res.status).toBe(400);
     expect((await run({ source: { kind: "scenario", id: "injection" } })).res.status).toBe(400);
     const bad = await run({ source: { kind: "json", config: { hello: "world" } } });
     expect(bad.res.status).toBe(400);
@@ -218,10 +219,9 @@ describe("POST /api/assess: live AWS source", () => {
     expect(def.cache).toMatchObject({ source: "resolved", defaultTtl: 120 });
   });
 
-  it("reads the response headers policies a live distribution names, so a live tier matches the bundled one", async () => {
-    const tier1 = getScenario("northwind-tier1")!;
-    const cfg = (tier1.config as { DistributionConfig: unknown }).DistributionConfig;
-    const aws = fakeAws({ config: cfg, headers: tier1.resolved!.responseHeadersPolicies as Record<string, unknown> });
+  it("reads the response headers policies a live distribution names, so a live read matches the saved scenario", async () => {
+    const cfg = northwindWithoutFunction().DistributionConfig;
+    const aws = fakeAws({ config: cfg, headers: NORTHWIND.resolved!.responseHeadersPolicies as Record<string, unknown> });
     const { res, body } = await run(live, deps({ awsEnv: () => env, awsClient: () => aws.client }));
     expect(res.status).toBe(200);
     expect(aws.sent.filter((n) => n === "GetResponseHeadersPolicyCommand")).toHaveLength(1);
@@ -230,8 +230,7 @@ describe("POST /api/assess: live AWS source", () => {
   });
 
   it("an unreadable response headers policy is reported as not read instead of failing the request", async () => {
-    const tier1 = getScenario("northwind-tier1")!;
-    const cfg = (tier1.config as { DistributionConfig: unknown }).DistributionConfig;
+    const cfg = northwindWithoutFunction().DistributionConfig;
     const aws = fakeAws({ config: cfg, headers: {} });
     const { res, body } = await run(live, deps({ awsEnv: () => env, awsClient: () => aws.client }));
     expect(res.status).toBe(200);
@@ -259,10 +258,9 @@ describe("POST /api/assess: live AWS source", () => {
 describe("POST /api/assess: a live distribution with a CloudFront Function", () => {
   const live = { source: { kind: "aws", distributionId: ID }, note: "" };
   const env = { roleArn: "arn:aws:iam::111122223333:role/cf-to-vercel-readonly", ids: [ID] };
-  const tier1 = getScenario("northwind-tier1")!;
-  const headers = tier1.resolved!.responseHeadersPolicies as Record<string, unknown>;
+  const headers = NORTHWIND.resolved!.responseHeadersPolicies as Record<string, unknown>;
   const withFunction = (code: string | Uint8Array | Error) =>
-    fakeAws({ config: tier1WithFunction().config.DistributionConfig, headers, functions: { "nw-viewer-request": code } });
+    fakeAws({ config: northwindLive().config.DistributionConfig, headers, functions: { "nw-viewer-request": code } });
   const defaultRow = (body: { assessment?: Assessment }) => body.assessment!.rows.find((r) => r.id === "default")!;
 
   it("reads the function's published (LIVE) code, proxies its path and carries it into middleware.js", async () => {
@@ -302,7 +300,7 @@ describe("POST /api/assess: a live distribution with a CloudFront Function", () 
   it("code that is not UTF-8 text, or has no published version, is reported instead of guessed", async () => {
     const binary = await run(live, deps({ awsEnv: () => env, awsClient: () => withFunction(new Uint8Array([0xff, 0xfe, 0x00])).client }));
     expect(defaultRow(binary.body).facts.join(" ")).toMatch(/its code is not available: Its code is not valid UTF-8 text/);
-    const missing = fakeAws({ config: tier1WithFunction().config.DistributionConfig, headers, functions: {} });
+    const missing = fakeAws({ config: northwindLive().config.DistributionConfig, headers, functions: {} });
     const unpublished = await run(live, deps({ awsEnv: () => env, awsClient: () => missing.client }));
     expect(defaultRow(unpublished.body).facts.join(" ")).toMatch(/no published \(LIVE\) version/);
   });
@@ -325,8 +323,7 @@ describe("aws reader", () => {
   });
 
   it("finds each response headers policy id once, sanitized", () => {
-    const tier3 = getScenario("northwind-tier3")!.config;
-    expect(responseHeadersPolicyIds(tier3)).toEqual(["c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c"]);
+    expect(responseHeadersPolicyIds(NORTHWIND.config)).toEqual(["c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c"]);
     expect(responseHeadersPolicyIds({})).toEqual([]);
     expect(responseHeadersPolicyIds({ DistributionConfig: { DefaultCacheBehavior: { ResponseHeadersPolicyId: "../../x" } } })).toEqual([]);
   });
@@ -457,15 +454,15 @@ describe("POST /api/deploy: the mirror project", () => {
     return { fetch, calls };
   }
 
-  const tier1 = getScenario("northwind-tier1")!;
-  const tier1Aws = () =>
+  // Without its function, so a deployment is vercel.json alone; the middleware test below adds the function.
+  const northwindAws = () =>
     fakeAws({
-      config: (tier1.config as { DistributionConfig: unknown }).DistributionConfig,
-      headers: tier1.resolved!.responseHeadersPolicies as Record<string, unknown>,
+      config: northwindWithoutFunction().DistributionConfig,
+      headers: NORTHWIND.resolved!.responseHeadersPolicies as Record<string, unknown>,
     }).client;
 
   async function deploy(body: unknown, over: Partial<Deps>) {
-    const res = await handleDeploy(deployReq(body), deps({ awsEnv: () => env, awsClient: tier1Aws, mirrorEnv: () => mirror, ...over }));
+    const res = await handleDeploy(deployReq(body), deps({ awsEnv: () => env, awsClient: northwindAws, mirrorEnv: () => mirror, ...over }));
     return { res, body: await res.json() };
   }
 
@@ -485,7 +482,7 @@ describe("POST /api/deploy: the mirror project", () => {
     expect(dep.url).toContain("teamId=team_abc");
     expect(dep.body).toMatchObject({ target: "production", project: "prj_1" });
     const files = dep.body!.files as { file: string; data: string }[];
-    // Tier 1's fixture has no CloudFront Function, so vercel.json is the only file.
+    // With no CloudFront Function to carry, vercel.json is the only file.
     expect(files.map((f) => f.file)).toEqual(["vercel.json"]);
     const served = JSON.parse(Buffer.from(files[0].data, "base64").toString());
     expect(served.rewrites).toHaveLength(7); // six paths, plus the root path's own rule
@@ -501,6 +498,21 @@ describe("POST /api/deploy: the mirror project", () => {
     expect(v.calls.some((c) => c.url.includes("/v13/deployments"))).toBe(false);
   });
 
+  it("deploys nothing when the default path needs a decision, so a working mirror is not replaced by one that answers 404", async () => {
+    // The function on the default behavior cannot be read, so its path needs a decision and has no rewrite.
+    const unread = () =>
+      fakeAws({
+        config: northwindLive().config.DistributionConfig,
+        headers: NORTHWIND.resolved!.responseHeadersPolicies as Record<string, unknown>,
+        functions: {},
+      }).client;
+    const v = fakeVercel();
+    const { res, body } = await deploy({ distributionId: ID }, { fetch: v.fetch, awsClient: unread });
+    expect(res.status).toBe(422);
+    expect(body.error).toMatch(/^Not deployed: the default path \(\*\) needs a decision/);
+    expect(v.calls).toEqual([]);
+  });
+
   it("deploys again when the distribution changed", async () => {
     const v = fakeVercel({ existing: fingerprintOf([{ path: "vercel.json", content: "an older vercel.json" }]) });
     const { body } = await deploy({ distributionId: ID }, { fetch: v.fetch });
@@ -510,8 +522,8 @@ describe("POST /api/deploy: the mirror project", () => {
   it("deploys middleware.js and package.json with vercel.json when a CloudFront Function is carried", async () => {
     const withCode = (code: string) => () =>
       fakeAws({
-        config: tier1WithFunction().config.DistributionConfig,
-        headers: tier1.resolved!.responseHeadersPolicies as Record<string, unknown>,
+        config: northwindLive().config.DistributionConfig,
+        headers: NORTHWIND.resolved!.responseHeadersPolicies as Record<string, unknown>,
         functions: { "nw-viewer-request": code },
       }).client;
     const v = fakeVercel();

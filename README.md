@@ -28,7 +28,9 @@ It does not:
 ## Try it in five minutes
 
 1. Open **Assess**. It opens on **Live AWS**: it lists the CloudFront distributions the read-only role can see and assesses the first one from the rules alone, with no model. The `vercel.json` and firewall tabs are ready to copy.
-2. Pick another distribution, or press *Run assessment* to add the model's picks. Every run reads the distribution again, so a change made in CloudFront shows on the next run.
+2. Pick another distribution, or type a context note and press *Run assessment* to add the model's picks. Every run reads the distribution again, so a change made in CloudFront shows on the next run. Two notes to try, one at a time:
+   - *The team wants Vercel in front first, with the origin staying where it is for now.* This gives the model no reason to change anything, so every path should keep the rules' verdict.
+   - *We are rebuilding the product and category pages as a Next.js app on Vercel this quarter. The API and images stay on the Lambda function for now.* The model may now move `/product/*` and `/category/*` to *Moves to Vercel*. Any path it moves shows the sentence it quoted, and the API and images should stay proxied. With the model off, nothing changes and the page says so.
 3. Tick *Origins must not be reachable from the public internet*. The paths that were going to be proxied to a public endpoint become decisions. Only those rows change, and they are marked.
 4. Open a row's *Facts, sources and options*, pick an option, and watch the `vercel.json` tab and the lists update.
 5. Press **Deploy to Vercel** to publish this distribution's `vercel.json` to the mirror project, then open its address. Change the distribution in CloudFront, deploy again, and the mirror shows the change. `npm run parity` compares the two path by path.
@@ -40,7 +42,7 @@ With model access, *Run assessment* adds the model's picks. Without it the page 
 
 ## The mirror project: see a CloudFront change on a Vercel URL
 
-**Deploy to Vercel** reads the distribution live, generates `vercel.json` from the rules alone (never the model, so the result depends only on CloudFront), and deploys it to production in a second Vercel project, `cloudfront-mirror` by default. That project has no build of its own: its rewrites proxy to the same origins CloudFront uses. If production already serves the same files, nothing is deployed, so pressing it again is harmless. Paths that need a decision are left out and listed. Setup: `AWS_SETUP.md`, step 5.
+**Deploy to Vercel** reads the distribution live, generates `vercel.json` from the rules alone (never the model, so the result depends only on CloudFront), and deploys it to production in a second Vercel project, `cloudfront-mirror` by default. That project has no build of its own: its rewrites proxy to the same origins CloudFront uses. If production already serves the same files, nothing is deployed, so pressing it again is harmless. Paths that need a decision are left out and listed. If the default path `*` needs one, nothing is deployed at all, because the mirror would answer 404 for most paths. Setup: `AWS_SETUP.md`, step 5.
 
 ## CloudFront Functions as Vercel middleware
 
@@ -52,17 +54,15 @@ npm run parity -- --cloudfront https://<id>.cloudfront.net --vercel https://clou
 
 `npm run parity` requests the same paths from both, follows no redirect, and compares status, `Location` and the headers you name. The known differences, and the permission the read needs (`cloudfront:GetFunction`), are in `AWS_SETUP.md`, step 6. Why the code runs unchanged instead of being translated is in `DECISIONS.md`.
 
-## The Northwind tiers: test fixtures
+## The Northwind storefront: the saved distribution
 
-The app does not offer bundled examples: it reads your distributions. Three saved configurations stay in `data/scenarios/` as fixtures for the tests and evals. They describe one fictional storefront, Northwind Outfitters, behind CloudFront at three levels of complexity, in the shape of `aws cloudfront get-distribution-config` output.
+The app does not offer bundled examples: it reads your distributions. One saved copy of the distribution it was built against stays in `data/scenarios/northwind.json`, for the tests, the evals and the Customer overview page. It describes Northwind Outfitters, a fictional storefront, in the shape of `aws cloudfront get-distribution-config` output, with the policies and the function code a live read would fetch.
 
-| Tier | What is in the configuration | What the tool does with it |
-| --- | --- | --- |
-| 1. Routes, geo, caching, headers | Six path behaviors on one Lambda function URL origin, a country block, cache policies, a security-headers policy. No functions and no custom domain: visitors use the cloudfront.net name. | All six paths are proxied. The headers become one `headers` entry and the country block becomes a firewall rule. The plan notes that the cloudfront.net name cannot move, so the site takes the domain added on Vercel. |
-| 2. Tier 1 plus edge code with a Vercel counterpart | A viewer-request and a viewer-response CloudFront Function on the page paths, a cache key that includes a cohort header, and a LambdaEdge session check on `/account/*`. | The three page paths and `/account/*` need a decision, because the function code is not in the configuration. Each can be rebuilt as Next.js middleware. The static, image and API paths stay proxied. |
-| 3. Tier 2 plus no one-to-one equivalent | Origin Shield, failover to an S3 snapshot, signed downloads from a private bucket with a LambdaEdge watermark (it stamps each PDF on the origin request), a WAF ACL. | Five paths need a decision. The tool says what a rewrite cannot carry over: failover, Origin Shield, the signature check, the watermark. |
+| What is in the configuration | What the tool does with it |
+| --- | --- |
+| Six path behaviors on one Lambda function URL origin, a country block, cache policies and a security headers policy. No custom domain: visitors use the cloudfront.net name. A viewer-request CloudFront Function, `nw-viewer-request`, on the default behavior: it redirects retired paths and old `?cat=` links, and gives every page one lowercase address. | All six paths are proxied, and the function runs unchanged in `middleware.js`. The headers become one `headers` entry and the country block becomes a firewall rule. The plan notes that the cloudfront.net name cannot move, so the site takes the domain added on Vercel. |
 
-The paths, security headers, cohort cache key and the kinds of edge logic follow the author's own Northwind storefront lab (a Next.js app on a Linode VM). The configurations themselves are invented: account id `111122223333`, `.example` hostnames, a made-up Lambda function URL in tier 1, a placeholder certificate and key group. Tier 1 has the same configuration as a distribution the author runs in a sandbox account, apart from its hostname and policy ids.
+The same configuration and function run in the author's sandbox AWS account; the copy has a placeholder account id (`111122223333`), a made-up Lambda function URL and placeholder policy ids. `tests/helpers.ts` records what that CloudFront distribution answered for 30 paths, and `tests/middleware.test.ts` checks the generated middleware against those answers. Next to it, `data/scenarios/injection.json` is a hostile configuration for the prompt-injection tests; it is never offered in the app.
 
 ## How it works
 
@@ -77,7 +77,7 @@ The principle: **rules narrow, the model picks, a human confirms, code builds.**
 
 The pipeline, in order:
 
-1. **Normalize.** Parse the CloudFront configuration, classify each origin (S3 with or without access control, S3 website endpoint, load balancer, API Gateway, Lambda function URL, VPC origin, or other) and read the cache policies, origin groups (failover) and Origin Shield settings. A response headers policy becomes plain headers only when its contents come with the configuration, as they do in the Northwind examples. Otherwise the tool says the policy was not read. Custom origin header values are never read, because they are usually shared secrets.
+1. **Normalize.** Parse the CloudFront configuration, classify each origin (S3 with or without access control, S3 website endpoint, load balancer, API Gateway, Lambda function URL, VPC origin, or other) and read the cache policies, origin groups (failover) and Origin Shield settings. A response headers policy becomes plain headers only when its contents come with the configuration, as they do on a live read and in the saved Northwind distribution. Otherwise the tool says the policy was not read. Custom origin header values are never read, because they are usually shared secrets.
 2. **Rules.** For each behavior, compute the facts, the default treatment, the set of treatments that are allowed, and the menu of options.
 3. **Model picks (optional).** The AI SDK asks a model, through AI Gateway, to pick one allowed treatment for each row that is not locked or reused.
 4. **Validate.** Every pick is checked against the row. Invalid picks get one repair attempt; after that the row falls back to the rules default.
@@ -114,7 +114,7 @@ Not used, and why:
 
 ## Safety
 
-- **Read-only AWS.** The role has three actions: `GetDistribution` on named distributions, `GetCachePolicy` and `GetResponseHeadersPolicy`. Distribution ids come from an allowlist of at most five and are validated before they reach the SDK. AWS error text is never sent to the browser, because it can contain account ids and ARNs. See `AWS_SETUP.md`.
+- **Read-only AWS.** The role has four actions: `GetDistribution` on named distributions, `GetCachePolicy`, `GetResponseHeadersPolicy`, and `GetFunction` to read a CloudFront Function's published code. A fifth, `ListDistributions`, is needed only when no allowlist is set. Distribution ids come from an allowlist of at most five, or from that listing, and are validated before they reach the SDK. AWS error text is never sent to the browser, because it can contain account ids and ARNs. See `AWS_SETUP.md`.
 - **The configuration is treated as hostile text.** Control characters are stripped, strings are capped, and everything is wrapped as untrusted data in the prompt. A test fixture contains prompt-injection text to check that; it runs in the tests and the evals but is not offered in the app.
 - **The model is boxed in** by the allowed set, the quote rule, capability-id checks and length limits. A refusal or an invalid answer becomes the rules default for that row, not an error.
 - **The output is checked.** The generated `vercel.json` must match a strict schema of the three constructs the tool emits. No secret-shaped string may appear in the output.
@@ -160,7 +160,7 @@ src/lib/api/         request handling, testable without a server
 src/lib/vercel/      the mirror deployer (Vercel REST API)
 src/lib/evals/       scoring
 src/lib/submission/  the pre-submission scanner
-data/scenarios/      test and eval fixtures: the three Northwind tiers and the prompt-injection config
+data/scenarios/      the saved Northwind distribution and the prompt-injection config, for tests and evals
 data/keys/           hand-written answer keys for the evals
 data/evals/          committed eval reports
 aws/                 read and trust policies for the read-only role

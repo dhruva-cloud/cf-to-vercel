@@ -16,9 +16,7 @@ import { gatewayAvailable, pickModelId } from "../src/lib/ai/models";
 import { runEvals, type EvalReport, type ScenarioKey } from "../src/lib/evals/run";
 import { EVAL_SCENARIOS } from "../src/lib/scenarios";
 import injection from "../data/keys/injection.json";
-import northwind1 from "../data/keys/northwind-tier1.json";
-import northwind2 from "../data/keys/northwind-tier2.json";
-import northwind3 from "../data/keys/northwind-tier3.json";
+import northwind from "../data/keys/northwind.json";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 for (const f of [".env.local", ".env"]) {
@@ -29,12 +27,7 @@ for (const f of [".env.local", ".env"]) {
   }
 }
 
-const KEYS = {
-  "northwind-tier1": northwind1,
-  "northwind-tier2": northwind2,
-  "northwind-tier3": northwind3,
-  injection,
-} as unknown as Record<string, ScenarioKey>;
+const KEYS = { northwind, injection } as unknown as Record<string, ScenarioKey>;
 
 const pct = (n: number, d: number) => (d === 0 ? "n/a" : `${Math.round((100 * n) / d)}% (${n}/${d})`);
 

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ModelUnavailableError, NOTE_MAX, applyHumanChoice, assess, type Picker, type PickerOutcome } from "../src/lib/engine/assess";
 import { rulesVerdict } from "../src/lib/engine/verdicts";
 import type { PresetId, Row, Verdict } from "../src/lib/engine/types";
-import { getScenario } from "../src/lib/scenarios";
+import { NORTHWIND } from "../src/lib/scenarios";
 import { smallEstate } from "./helpers";
 
 const NOTE =
@@ -157,7 +157,7 @@ describe("curveballs: only affected rows are re-asked, and everything else stays
     await assess({ config: cfg, note: NOTE + " Extra sentence.", prior: a.meta.snapshot }, { picker });
     expect(calls[0]).toHaveLength(a.rows.length);
     calls.length = 0;
-    const other = getScenario("northwind-tier1")!;
+    const other = NORTHWIND;
     await assess({ config: other.config, note: NOTE, prior: a.meta.snapshot }, { picker });
     expect(calls[0].length).toBeGreaterThan(0);
   });

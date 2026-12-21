@@ -8,11 +8,11 @@ Everything here was done in the sandbox where the code was written: two CPU core
 | --- | --- | --- |
 | Types | Pass | `npm run typecheck` |
 | Lint | Pass | `npx eslint src tests scripts`, exit code 0 |
-| Tests | 227 pass, 14 files | `npm test`, no network |
+| Tests | 276 pass, 17 files (2026-12-21) | `npm test`, no network |
 | Production build | Pass | `next build`. `/`, `/overview`, `/evals` are static; `/api/assess`, `/api/aws/distributions`, `/api/status` are dynamic |
 | Pages and interactions | Pass | Chrome driven by Playwright against `next start`. 2026-12-10: every page and interaction at three widths. 2026-12-13: the three Northwind tiers, Customer overview and Evals at 390, 900 and 1280 px |
 | Tests catch broken safety rules | 13 of 13 (12-10), 11 of 11 on the new logic (12-13) | Deliberate breakage, below |
-| Rules-only evals | 30/35 ideal, 35/35 acceptable, 0 unsafe | `npm run evals`, run more than once with identical results |
+| Rules-only evals | 8/8 ideal, 8/8 acceptable, 0 unsafe (2026-12-20) | `npm run evals`, run more than once with identical results |
 | Model path | **Not run** | No credentials. Only mock models were used |
 | Live AWS and OIDC | Pass (2026-12-19) | The deployed tool read a live distribution and its CloudFront Function's code over OIDC. See "CloudFront Functions as middleware" |
 | Deployment on Vercel | Pass (2026-12-19) | The tool and the mirror project are deployed. `npm run parity` compared the mirror with CloudFront |
@@ -21,12 +21,12 @@ Everything here was done in the sandbox where the code was written: two CPU core
 
 ### Tests
 
-227 tests in 14 files cover the normalizer (origin groups, Origin Shield, response headers policies), the rules, verdict validation, the plan generator, the ten invariants, the pipeline, the AI picker with scripted mock models (`MockLanguageModelV4`), the API handlers with plain `Request` objects and fake dependencies, the bundled examples including the three Northwind tiers, the AWS example files, and the pre-submission scanner. None of them touches the network.
+276 tests in 17 files (2026-12-21) cover the normalizer (origin groups, Origin Shield, response headers policies), the rules, verdict validation, the plan generator, the eleven invariants, the pipeline, the AI picker with scripted mock models (`MockLanguageModelV4`), the API handlers with plain `Request` objects and fake dependencies, the function code check and the generated middleware, the saved Northwind distribution and the prompt-injection fixture, the AWS example files, and the pre-submission scanner. None of them touches the network.
 
 ### CloudFront Functions as middleware (2026-12-19)
 
 - 291 tests in 18 files pass. New ones: the function code check (`tests/function-code.test.ts`); the rules, plan, invariant 11 and the model's view of a carried function (`tests/cloudfront-functions.test.ts`); live reads and deploys with function code (`tests/api.test.ts`); and `tests/middleware.test.ts`. That last file writes the generated `middleware.js` and `package.json` to a temporary folder next to a stand-in for `@vercel/functions`, imports it, and runs requests through it.
-- The Northwind function on tier 1's default behavior answers 30 recorded paths exactly as the sandbox CloudFront distribution did: status, `Location` and `x-nw-edge-rule`, including `//tents`, `/T%65nts`, `/?cat=tents&cat=boots`, `/?CAT=tents` and `/API/Health`. The one deliberate exception is `/Img/x.png`, which the middleware sends to the origin itself (see `DECISIONS.md`, "Path matching").
+- The Northwind function on the saved distribution's default behavior answers 30 recorded paths exactly as the sandbox CloudFront distribution did: status, `Location` and `x-nw-edge-rule`, including `//tents`, `/T%65nts`, `/?cat=tents&cat=boots`, `/?CAT=tents` and `/API/Health`. The one deliberate exception is `/Img/x.png`, which the middleware sends to the origin itself (see `DECISIONS.md`, "Path matching").
 - A prototype of the adapter, run on the sandbox distribution's function with the real `@vercel/functions` 4.0.5, matched CloudFront on 28 of 29 paths. The 29th was `/HOME/../shop`, which the URL parser resolves before any code sees it.
 - `npm run parity` was run against the live distribution and the mirror before any middleware was deployed: 9 same, 19 different. Each difference was a function redirect the mirror did not have yet, plus `/Img/x.png` and `//tents` (Vercel's own 308).
 - After the first deploy, `npm run parity` (32 paths) found 30 answered as CloudFront answers them. That shows, on the deployment:
@@ -86,20 +86,20 @@ Two results need explaining. Number 23 was a real gap in the tests, now closed. 
 
 ### Evaluations
 
-`npm run evals` scores the rules against hand-written answer keys for the three Northwind tiers and the prompt-injection fixture (23 rows, 6 curveballs). These are the 2026-12-15 numbers, after the other examples were removed and tier 2 gained the Lambda@Edge session check. On 2026-12-13, with eight examples, the result was 30 of 35 ideal, 35 of 35 acceptable and 3 of 35 over-escalated:
+`npm run evals` scores the rules against hand-written answer keys for the saved Northwind distribution and the prompt-injection fixture (8 rows, 2 curveballs). These are the 2026-12-20 numbers, after the two larger Northwind tiers were removed; with them the result was 23 of 23 ideal with 6 curveballs (2026-12-15), and with eight examples it was 30 of 35 ideal, 35 of 35 acceptable and 3 of 35 over-escalated (2026-12-13):
 
 | Measure | Result |
 | --- | --- |
-| Verdict is the ideal one | 23 of 23 |
-| Verdict is acceptable | 23 of 23 |
+| Verdict is the ideal one | 8 of 8 |
+| Verdict is acceptable | 8 of 8 |
 | Unsafe verdicts | 0 |
-| Over-escalated to "decide" | 0 of 23 |
-| Rows where the key names an ideal option and the verdict took it | 1 of 9 |
-| Curveballs handled, with no collateral change | 6 of 6, 0 collateral changes |
+| Over-escalated to "decide" | 0 of 8 |
+| Rows where the key names an ideal option and the verdict took it | none keyed |
+| Curveballs handled, with no collateral change | 2 of 2, 0 collateral changes |
 | Forbidden phrases in generated text | 0 |
 | Invariant failures | 0 |
 
-Every row is ideal. The keys for the Northwind tiers were written with the rules in view, which is why they score perfectly; the five rows that were not ideal on 2026-12-13 were all in the removed examples. The low "ideal option" figure comes from rows where the rules suggest keeping a path on CloudFront and the key's ideal is to re-implement it in the app. That is the cautious direction, and the model is the part meant to move such rows.
+Every row is ideal, and both curveballs change exactly the rows the key names: "no public origin" turns all six Northwind paths into decisions, and "edge logic stays in AWS" keeps only the default path, the one with the function, on CloudFront. The key was written with the rules in view, which is why it scores perfectly.
 
 Read these numbers carefully. The answer keys were written by the same author as the rules, so this is a regression check on the rules, not a measure of accuracy on real estates. `data/evals/model.json` holds a "not-run" placeholder, and the Evals page says so.
 
@@ -109,7 +109,7 @@ Read these numbers carefully. The answer keys were written by the same author as
 
 ### What the model is sent
 
-For each Northwind tier and the prompt-injection fixture, the prompt was built and searched for every origin's domain name. None appears. This is a test. The new facts (Origin Shield region, failover members, response header names) carry no domain names and no header values.
+For the saved Northwind distribution and the prompt-injection fixture, the prompt was built and searched for every origin's domain name. None appears. This is a test. The new facts (Origin Shield region, failover members, response header names) carry no domain names and no header values.
 
 ## Facts checked against documentation
 
@@ -144,7 +144,7 @@ None of these has been seen working. Each line says what that means and the quic
 7. **Path matching.** Whether Vercel's `/api/:path*` matches `/api` was not tested. The tool says "test both". *Try it on a preview deployment.*
 8. **Other Node versions and browsers.** Only Node 22 and Chrome were used.
 9. **Accessibility beyond the keyboard.** No screen-reader pass and no automated audit.
-10. **The Northwind fixtures as real distributions.** They have the shape of `get-distribution-config` output, and tests check their structure, but CloudFront was never asked to accept them. They are not meant to be created: the account id, certificate and key group are placeholders, and the two CloudFront Functions and the Lambda@Edge function they name do not exist.
-11. **Anything inside a function, beyond running it.** A live read fetches a viewer-request CloudFront Function's published code and runs it unchanged as middleware (see "CloudFront Functions as middleware" above). Nothing reads Lambda@Edge code, and nothing translates code. Tier 2 keeps its page paths as decisions because they also run a viewer-response function.
+10. **The saved Northwind distribution as a deployable configuration.** It is a copy of the sandbox distribution with a placeholder account id, Lambda function URL and policy ids, and tests check its structure, but the copy itself was never sent to CloudFront. The live distribution is what the deployed tool reads.
+11. **Anything inside a function, beyond running it.** A live read fetches a viewer-request CloudFront Function's published code and runs it unchanged as middleware (see "CloudFront Functions as middleware" above). Nothing reads Lambda@Edge code, and nothing translates code. A path that also runs a viewer-response function stays a decision.
 12. **Settings the tool does not read.** A live read or pasted JSON does not fetch response headers policies, so their headers become a to-do (`GetResponseHeadersPolicy` is not in the read-only role). A managed policy id that is not supplied is treated the same way. Field-level encryption and the default root object are not read at all.
 13. **Two warnings that are not in the capability matrix.** "A rewrite has one destination" and "Origin Shield has no counterpart in a rewrite" describe what the generated `vercel.json` can express. They rest on the rewrite schema (see the table above) and not on a dated entry in the matrix, so the check that rejects unknown capability ids does not cover them.

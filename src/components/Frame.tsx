@@ -29,7 +29,10 @@ export function Frame({ current, children }: { current: PageId; children: ReactN
       </header>
       <main id="main">{children}</main>
       <footer className="footer">
-        <span>This tool reads configuration and suggests changes. It never changes anything in AWS or Vercel.</span>
+        <span>
+          This tool reads configuration and suggests changes. It never changes anything in AWS; Deploy to Vercel
+          publishes only to a separate mirror project.
+        </span>
         {repo ? <a href={repo}>Source on GitHub</a> : null}
       </footer>
     </div>
