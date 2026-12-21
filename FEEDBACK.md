@@ -1,31 +1,19 @@
 # Platform feedback
 
-TODO(author): this page is yours to write, from what you actually saw while deploying and using Vercel for this project. Write it, then delete this line and the notes in italics. Candid feedback is specific: what you tried, what happened, what it cost you, and what you would change. Do not pad it with praise, and do not include anything confidential.
+Repository: https://github.com/dhruva-cloud/cf-to-vercel
 
 ## What worked well
 
-*After you deploy: two or three things that were faster or clearer than you expected, and why.*
+- OIDC from Vercel to AWS: no AWS keys anywhere. The function swaps its OIDC token for short-lived credentials, trust policy pinned to one team, project, and environment.
+- Branch previews: every pull request got its own preview; promoting to production was one click.
+- Deployments API: three generated files deploy to a project with no Git repo and no build, in one call. Deployment meta let me skip deploys when nothing changed.
+- Routing Middleware without a framework: root `middleware.js` plus `"type": "module"` built first try, and `vercel.json` rewrites still applied after `next()`.
 
 ## What got in the way
 
-*Things that cost you time. For each one: what you were trying to do, what happened, how you got past it, and how long it took.*
-
-## What I could not find in the docs
-
-*Questions you could not answer from the documentation. The list below was written while reading the docs for this build and may not match your experience; keep only what you hit yourself.*
-
-## What I would change first, and why
-
-*One or two changes, each with the reader's cost today and a concrete proposal.*
-
----
-
-## Starting points from building this (not experience, and not yet checked on a deployment)
-
-These came up while reading documentation for the build. They are prompts for you to check, not findings.
-
-- **Secure Compute and external rewrites.** A migration often has an origin that only accepts requests from known addresses. The documentation says Vercel uses dynamic IP addresses by default. I did not find a statement about whether a CDN rewrite to an external origin can use Secure Compute, so the capability matrix marks it "not verified". A short answer in the rewrites documentation would unblock a common question.
-- **Function regions and rewrites.** It was not clear to me whether setting function `regions` changes where a rewrite to an external origin is made, or whether rewrites are unaffected by it.
-- **Path patterns side by side.** CloudFront's `/api/*` does not match `/api`. Vercel's `/api/:path*` likely does. I could not find a page that compares the two, and a mismatch is an easy way to break a path at cutover.
-- **Model ids and budget flags.** AI Gateway ids use a dotted version (`anthropic/claude-sonnet-5.5`), while the provider's own API uses a hyphenated one (`claude-sonnet-5-5`). The budgets page shows `--amount` for the CLI limit while the CLI reference and an earlier changelog show `--limit`. Both are small, and both are the kind of thing that costs a few minutes each time.
-- **Which budget sees which request.** The budgets page explains this well once you find the table of authentication types. A deployment that uses only its OIDC token is seen by project and team budgets and not by key or user budgets, and that took a careful read to work out.
+- No "default TTL when the origin sends none" for external rewrites. CloudFront has min/default/max; on Vercel, origin Cache-Control is honored by default only for projects created on/after 2026-04-06, and disabling caching is a header (`x-vercel-enable-rewrite-caching: 0`). A defaultTTL option would close the migration gap.
+- `vercel.json` path matching ignores case; CloudFront's doesn't. Side-by-side: `/Img/x.png` hit the `/img/*` rewrite on Vercel, the default behavior on CloudFront. Document it, or offer a case-sensitive flag for migration parity.
+- URL normalization before middleware: Vercel 308s `//tents` itself and decodes `?cat=%74ents` to `cat=tents` before middleware runs, so middleware never sees the raw URL. Two of my 32 parity checks differ for this reason alone.
+- Deployment protection: the per-deployment URL asked for login while the production domain didn't, so the deploy first looked broken. A clearer "this URL is protected; production is public" state would have saved a debugging loop.
+- Private repo + AI-authored commits on Hobby: deploys were blocked because the commit author wasn't a team member; I made the repo public.
+- OIDC trust policy examples pin one environment, so my preview deployments couldn't read AWS and I could only test the live path after promoting. A multi-environment trust-policy example in the docs would help.
