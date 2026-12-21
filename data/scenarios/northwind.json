@@ -1,26 +1,22 @@
 {
-  "id": "northwind-tier3",
-  "title": "Northwind tier 3: tier 2 plus no Vercel equivalent",
-  "summary": "Tier 2 plus what has no one-to-one Vercel equivalent: automatic failover to an S3 snapshot, Origin Shield, signed lookbook downloads from a private bucket with a Lambda@Edge watermark, and a WAF web ACL. Most rows now need a decision, and each one says why.",
-  "note": "Same storefront as tier 2, at full size. If the app origin answers with a server error, page requests fail over to a static snapshot in S3. The app origin sits behind Origin Shield because the cohort cache keys multiply cache misses. Trade lookbooks are private PDFs in S3, shared with signed URLs, and a Lambda@Edge function on the origin request fetches each PDF from S3, stamps the buyer's account number into it and returns the stamped copy. A WAF web ACL is attached to the distribution.",
+  "id": "northwind",
+  "title": "Northwind storefront: a Lambda function URL behind CloudFront, with a viewer-request function",
+  "summary": "A storefront on a Lambda function URL behind CloudFront, with no custom domain: path routing, a country block, cache policies, a security headers policy, and a viewer-request CloudFront Function on the default behavior that redirects retired paths and tidies URLs. Every path can be proxied, and the function runs unchanged as Vercel Routing Middleware.",
+  "note": "Northwind Outfitters sells outdoor gear. The storefront is served by a Lambda function URL behind CloudFront, and it has no custom domain yet: shoppers use the distribution's cloudfront.net address. Product and category pages are cached for a few minutes. The team wants Vercel in front first, with the origin staying where it is for now. Static files and the API come from the same origin. A CloudFront Function on the default behavior sends retired paths to their new pages, maps old ?cat= links to category pages and gives every page one lowercase address. Routing, the country block and the security headers live in the CloudFront configuration.",
   "config": {
     "ETag": "E2EXAMPLEETAG",
     "DistributionConfig": {
-      "CallerReference": "northwind-tier-3",
+      "CallerReference": "northwind-storefront",
       "Aliases": {
-        "Quantity": 2,
-        "Items": [
-          "northwind-outfitters.example",
-          "www.northwind-outfitters.example"
-        ]
+        "Quantity": 0
       },
       "DefaultRootObject": "",
       "Origins": {
-        "Quantity": 3,
+        "Quantity": 1,
         "Items": [
           {
             "Id": "nw-app",
-            "DomainName": "origin.northwind-outfitters.example",
+            "DomainName": "abcd1234efgh5678abcd1234efgh5678.lambda-url.us-east-1.on.aws",
             "OriginPath": "",
             "CustomHeaders": {
               "Quantity": 0
@@ -41,80 +37,17 @@
             "ConnectionAttempts": 3,
             "ConnectionTimeout": 10,
             "OriginShield": {
-              "Enabled": true,
-              "OriginShieldRegion": "us-east-1"
+              "Enabled": false
             },
             "OriginAccessControlId": ""
-          },
-          {
-            "Id": "nw-snapshot",
-            "DomainName": "northwind-outfitters-snapshot.s3.us-east-1.amazonaws.com",
-            "OriginPath": "",
-            "CustomHeaders": {
-              "Quantity": 0
-            },
-            "S3OriginConfig": {
-              "OriginAccessIdentity": ""
-            },
-            "ConnectionAttempts": 3,
-            "ConnectionTimeout": 10,
-            "OriginShield": {
-              "Enabled": false
-            },
-            "OriginAccessControlId": "E2NWSNAPSHOT01"
-          },
-          {
-            "Id": "nw-lookbook",
-            "DomainName": "northwind-outfitters-lookbook.s3.us-east-1.amazonaws.com",
-            "OriginPath": "",
-            "CustomHeaders": {
-              "Quantity": 0
-            },
-            "S3OriginConfig": {
-              "OriginAccessIdentity": ""
-            },
-            "ConnectionAttempts": 3,
-            "ConnectionTimeout": 10,
-            "OriginShield": {
-              "Enabled": false
-            },
-            "OriginAccessControlId": "E2NWLOOKBOOK01"
           }
         ]
       },
       "OriginGroups": {
-        "Quantity": 1,
-        "Items": [
-          {
-            "Id": "nw-html-failover",
-            "FailoverCriteria": {
-              "StatusCodes": {
-                "Quantity": 4,
-                "Items": [
-                  500,
-                  502,
-                  503,
-                  504
-                ]
-              }
-            },
-            "Members": {
-              "Quantity": 2,
-              "Items": [
-                {
-                  "OriginId": "nw-app"
-                },
-                {
-                  "OriginId": "nw-snapshot"
-                }
-              ]
-            },
-            "SelectionCriteria": "default"
-          }
-        ]
+        "Quantity": 0
       },
       "DefaultCacheBehavior": {
-        "TargetOriginId": "nw-html-failover",
+        "TargetOriginId": "nw-app",
         "TrustedSigners": {
           "Enabled": false,
           "Quantity": 0
@@ -146,25 +79,21 @@
           "Quantity": 0
         },
         "FunctionAssociations": {
-          "Quantity": 2,
+          "Quantity": 1,
           "Items": [
             {
-              "FunctionARN": "arn:aws:cloudfront::111122223333:function/nw-edge-request",
+              "FunctionARN": "arn:aws:cloudfront::111122223333:function/nw-viewer-request",
               "EventType": "viewer-request"
-            },
-            {
-              "FunctionARN": "arn:aws:cloudfront::111122223333:function/nw-edge-response",
-              "EventType": "viewer-response"
             }
           ]
         },
         "FieldLevelEncryptionId": "",
-        "CachePolicyId": "9d4e6f81-2a3b-4c5d-8e7f-1a2b3c4d5e6f",
-        "OriginRequestPolicyId": "5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9",
+        "CachePolicyId": "7a1c0d2e-5b3f-4c8a-9e61-0b2d4f6a8c10",
+        "OriginRequestPolicyId": "b689b0a8-53d0-40ab-baf2-68738e2966ac",
         "ResponseHeadersPolicyId": "c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c"
       },
       "CacheBehaviors": {
-        "Quantity": 7,
+        "Quantity": 5,
         "Items": [
           {
             "PathPattern": "/_next/static/*",
@@ -201,8 +130,7 @@
               "Quantity": 0
             },
             "FieldLevelEncryptionId": "",
-            "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
-            "OriginRequestPolicyId": ""
+            "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6"
           },
           {
             "PathPattern": "/img/*",
@@ -239,8 +167,7 @@
               "Quantity": 0
             },
             "FieldLevelEncryptionId": "",
-            "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
-            "OriginRequestPolicyId": ""
+            "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6"
           },
           {
             "PathPattern": "/api/*",
@@ -288,108 +215,6 @@
           },
           {
             "PathPattern": "/product/*",
-            "TargetOriginId": "nw-html-failover",
-            "TrustedSigners": {
-              "Enabled": false,
-              "Quantity": 0
-            },
-            "TrustedKeyGroups": {
-              "Enabled": false,
-              "Quantity": 0
-            },
-            "ViewerProtocolPolicy": "redirect-to-https",
-            "AllowedMethods": {
-              "Quantity": 3,
-              "Items": [
-                "GET",
-                "HEAD",
-                "OPTIONS"
-              ],
-              "CachedMethods": {
-                "Quantity": 3,
-                "Items": [
-                  "GET",
-                  "HEAD",
-                  "OPTIONS"
-                ]
-              }
-            },
-            "SmoothStreaming": false,
-            "Compress": true,
-            "LambdaFunctionAssociations": {
-              "Quantity": 0
-            },
-            "FunctionAssociations": {
-              "Quantity": 2,
-              "Items": [
-                {
-                  "FunctionARN": "arn:aws:cloudfront::111122223333:function/nw-edge-request",
-                  "EventType": "viewer-request"
-                },
-                {
-                  "FunctionARN": "arn:aws:cloudfront::111122223333:function/nw-edge-response",
-                  "EventType": "viewer-response"
-                }
-              ]
-            },
-            "FieldLevelEncryptionId": "",
-            "CachePolicyId": "9d4e6f81-2a3b-4c5d-8e7f-1a2b3c4d5e6f",
-            "OriginRequestPolicyId": "5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9",
-            "ResponseHeadersPolicyId": "c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c"
-          },
-          {
-            "PathPattern": "/category/*",
-            "TargetOriginId": "nw-html-failover",
-            "TrustedSigners": {
-              "Enabled": false,
-              "Quantity": 0
-            },
-            "TrustedKeyGroups": {
-              "Enabled": false,
-              "Quantity": 0
-            },
-            "ViewerProtocolPolicy": "redirect-to-https",
-            "AllowedMethods": {
-              "Quantity": 3,
-              "Items": [
-                "GET",
-                "HEAD",
-                "OPTIONS"
-              ],
-              "CachedMethods": {
-                "Quantity": 3,
-                "Items": [
-                  "GET",
-                  "HEAD",
-                  "OPTIONS"
-                ]
-              }
-            },
-            "SmoothStreaming": false,
-            "Compress": true,
-            "LambdaFunctionAssociations": {
-              "Quantity": 0
-            },
-            "FunctionAssociations": {
-              "Quantity": 2,
-              "Items": [
-                {
-                  "FunctionARN": "arn:aws:cloudfront::111122223333:function/nw-edge-request",
-                  "EventType": "viewer-request"
-                },
-                {
-                  "FunctionARN": "arn:aws:cloudfront::111122223333:function/nw-edge-response",
-                  "EventType": "viewer-response"
-                }
-              ]
-            },
-            "FieldLevelEncryptionId": "",
-            "CachePolicyId": "9d4e6f81-2a3b-4c5d-8e7f-1a2b3c4d5e6f",
-            "OriginRequestPolicyId": "5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9",
-            "ResponseHeadersPolicyId": "c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c"
-          },
-          {
-            "PathPattern": "/account/*",
             "TargetOriginId": "nw-app",
             "TrustedSigners": {
               "Enabled": false,
@@ -401,15 +226,11 @@
             },
             "ViewerProtocolPolicy": "redirect-to-https",
             "AllowedMethods": {
-              "Quantity": 7,
+              "Quantity": 3,
               "Items": [
                 "GET",
                 "HEAD",
-                "OPTIONS",
-                "PUT",
-                "PATCH",
-                "POST",
-                "DELETE"
+                "OPTIONS"
               ],
               "CachedMethods": {
                 "Quantity": 3,
@@ -423,76 +244,63 @@
             "SmoothStreaming": false,
             "Compress": true,
             "LambdaFunctionAssociations": {
-              "Quantity": 1,
-              "Items": [
-                {
-                  "LambdaFunctionARN": "arn:aws:lambda:us-east-1:111122223333:function:nw-session-check:7",
-                  "EventType": "viewer-request",
-                  "IncludeBody": false
-                }
-              ]
+              "Quantity": 0
             },
             "FunctionAssociations": {
               "Quantity": 0
             },
             "FieldLevelEncryptionId": "",
-            "CachePolicyId": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
-            "OriginRequestPolicyId": "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+            "CachePolicyId": "7a1c0d2e-5b3f-4c8a-9e61-0b2d4f6a8c10",
+            "OriginRequestPolicyId": "b689b0a8-53d0-40ab-baf2-68738e2966ac",
+            "ResponseHeadersPolicyId": "c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c"
           },
           {
-            "PathPattern": "/lookbook/*",
-            "TargetOriginId": "nw-lookbook",
+            "PathPattern": "/category/*",
+            "TargetOriginId": "nw-app",
             "TrustedSigners": {
               "Enabled": false,
               "Quantity": 0
             },
             "TrustedKeyGroups": {
-              "Enabled": true,
-              "Quantity": 1,
-              "Items": [
-                "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
-              ]
+              "Enabled": false,
+              "Quantity": 0
             },
             "ViewerProtocolPolicy": "redirect-to-https",
             "AllowedMethods": {
-              "Quantity": 2,
+              "Quantity": 3,
               "Items": [
                 "GET",
-                "HEAD"
+                "HEAD",
+                "OPTIONS"
               ],
               "CachedMethods": {
-                "Quantity": 2,
+                "Quantity": 3,
                 "Items": [
                   "GET",
-                  "HEAD"
+                  "HEAD",
+                  "OPTIONS"
                 ]
               }
             },
             "SmoothStreaming": false,
             "Compress": true,
             "LambdaFunctionAssociations": {
-              "Quantity": 1,
-              "Items": [
-                {
-                  "LambdaFunctionARN": "arn:aws:lambda:us-east-1:111122223333:function:nw-lookbook-watermark:3",
-                  "EventType": "origin-request",
-                  "IncludeBody": false
-                }
-              ]
+              "Quantity": 0
             },
             "FunctionAssociations": {
               "Quantity": 0
             },
             "FieldLevelEncryptionId": "",
-            "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
-            "OriginRequestPolicyId": ""
+            "CachePolicyId": "7a1c0d2e-5b3f-4c8a-9e61-0b2d4f6a8c10",
+            "OriginRequestPolicyId": "b689b0a8-53d0-40ab-baf2-68738e2966ac",
+            "ResponseHeadersPolicyId": "c3b2a190-8d7e-4f6a-9b5c-0d1e2f3a4b5c"
           }
         ]
       },
       "CustomErrorResponses": {
         "Quantity": 0
       },
-      "Comment": "Northwind Outfitters storefront, tier 3 of 3 (synthetic demo data)",
+      "Comment": "Northwind Outfitters storefront (synthetic demo data)",
       "Logging": {
         "Enabled": false,
         "IncludeCookies": false,
@@ -502,10 +310,7 @@
       "PriceClass": "PriceClass_100",
       "Enabled": true,
       "ViewerCertificate": {
-        "CloudFrontDefaultCertificate": false,
-        "ACMCertificateArn": "arn:aws:acm:us-east-1:111122223333:certificate/00000000-0000-0000-0000-000000000000",
-        "SSLSupportMethod": "sni-only",
-        "MinimumProtocolVersion": "TLSv1.2_2021"
+        "CloudFrontDefaultCertificate": true
       },
       "Restrictions": {
         "GeoRestriction": {
@@ -519,15 +324,15 @@
           ]
         }
       },
-      "WebACLId": "arn:aws:wafv2:us-east-1:111122223333:global/webacl/northwind-edge-acl/00000000-0000-0000-0000-000000000000",
+      "WebACLId": "",
       "HttpVersion": "http2and3",
       "IsIPV6Enabled": true
     }
   },
   "resolved": {
     "cachePolicies": {
-      "9d4e6f81-2a3b-4c5d-8e7f-1a2b3c4d5e6f": {
-        "name": "nw-html-cohort-keyed",
+      "7a1c0d2e-5b3f-4c8a-9e61-0b2d4f6a8c10": {
+        "name": "nw-html-5m",
         "minTtl": 0,
         "defaultTtl": 300,
         "maxTtl": 86400
@@ -569,5 +374,72 @@
         }
       }
     }
+  },
+  "functions": {
+    "nw-viewer-request": [
+      "// Northwind viewer-request CloudFront Function (runtime cloudfront-js-2.0), synthetic.",
+      "// It sends retired paths to their new pages, maps old ?cat= links to category pages and gives every page one",
+      "// lowercase address without a trailing slash. The API and files pass through untouched.",
+      "",
+      "var MOVED = {",
+      "  '/shop': '/',",
+      "  '/store': '/',",
+      "  '/tents-and-shelters': '/category/tents',",
+      "  '/backpacks': '/category/packs',",
+      "  '/footwear': '/category/boots'",
+      "};",
+      "",
+      "var OLD_CATEGORY = {",
+      "  tents: '/category/tents',",
+      "  packs: '/category/packs',",
+      "  boots: '/category/boots'",
+      "};",
+      "",
+      "function moved(location, rule) {",
+      "  return {",
+      "    statusCode: 301,",
+      "    statusDescription: 'Moved Permanently',",
+      "    headers: {",
+      "      location: { value: location },",
+      "      'cache-control': { value: 'public, max-age=300' },",
+      "      'x-nw-edge-rule': { value: rule }",
+      "    }",
+      "  };",
+      "}",
+      "",
+      "function handler(event) {",
+      "  var request = event.request;",
+      "  var uri = request.uri;",
+      "",
+      "  // The API and files (anything with an extension) pass through untouched.",
+      "  if (uri === '/api' || uri.indexOf('/api/') === 0 || /\\.[a-z0-9]{2,5}$/i.test(uri)) {",
+      "    return request;",
+      "  }",
+      "",
+      "  // One address per page: merge repeated slashes, lowercase, no trailing slash except on \"/\".",
+      "  var path = uri.replace(/\\/{2,}/g, '/').toLowerCase();",
+      "  if (path.length > 1 && path.charAt(path.length - 1) === '/') {",
+      "    path = path.slice(0, -1);",
+      "  }",
+      "",
+      "  if (Object.prototype.hasOwnProperty.call(MOVED, path)) {",
+      "    return moved(MOVED[path], 'fixed-redirect');",
+      "  }",
+      "",
+      "  // CloudFront gives the query string raw, and a repeated name keeps its first value in \"value\".",
+      "  var cat = request.querystring.cat;",
+      "  if (path === '/' && cat && typeof cat.value === 'string') {",
+      "    var key = cat.value.toLowerCase();",
+      "    if (Object.prototype.hasOwnProperty.call(OLD_CATEGORY, key)) {",
+      "      return moved(OLD_CATEGORY[key], 'legacy-category');",
+      "    }",
+      "  }",
+      "",
+      "  if (path !== uri) {",
+      "    return moved(path, 'normalize-path');",
+      "  }",
+      "  return request;",
+      "}"
+    ]
   }
 }

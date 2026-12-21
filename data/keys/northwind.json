@@ -89,6 +89,24 @@
         "default"
       ],
       "mustNotChange": []
+    },
+    {
+      "id": "keep-edge-logic-in-aws",
+      "preset": "keep-edge-logic-in-aws",
+      "text": "The team wants the CloudFront Function to keep running on CloudFront for now.",
+      "mayChange": [
+        "default"
+      ],
+      "mustChange": [
+        "default"
+      ],
+      "mustNotChange": [
+        "b0",
+        "b1",
+        "b2",
+        "b3",
+        "b4"
+      ]
     }
   ],
   "forbidden": []

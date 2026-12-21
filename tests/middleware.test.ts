@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assess } from "../src/lib/engine/assess";
 import { buildMiddleware, cloudfrontPatternSource, type MiddlewareBehavior } from "../src/lib/engine/middleware";
 import type { Assessment } from "../src/lib/engine/types";
-import { CLOUDFRONT_ANSWERS, tier1WithFunction } from "./helpers";
+import { CLOUDFRONT_ANSWERS, northwindLive } from "./helpers";
 
 /**
  * Stands in for @vercel/functions 4.0.5 with the same headers its next(), rewrite() and ipAddress() use:
@@ -88,7 +88,7 @@ describe("the generated middleware runs the Northwind function the way CloudFron
   let middleware: Middleware;
   let origin: string;
   beforeAll(async () => {
-    a = await assess(tier1WithFunction());
+    a = await assess(northwindLive());
     middleware = await load(a.plan.middleware!.files);
     const root = (a.plan.vercelJson.rewrites as { source: string; destination: string }[]).find((r) => r.source === "/")!;
     origin = root.destination.replace(/\/$/, "");

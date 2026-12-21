@@ -228,17 +228,28 @@ export default function EvalsPage() {
 
         <section aria-labelledby="reading">
           <h2 id="reading">What the baseline says</h2>
-          <p>
-            On these examples the rules alone never give an unsafe verdict, and they hand{" "}
-            {baseline.totals.overEscalated} of {baseline.totals.rows} paths back to a person that the key would have
-            settled. Closing that gap is the model&apos;s job. It may do that only by quoting the context note, and it
-            may always choose “needs a decision”. A model that raises the ideal count without raising the unsafe count
-            is doing its job. One that adds unsafe verdicts is not, however good its ideal count looks.
-          </p>
+          {baseline.totals.overEscalated > 0 ? (
+            <p>
+              On these examples the rules alone never give an unsafe verdict, and they hand{" "}
+              {baseline.totals.overEscalated} of {baseline.totals.rows} paths back to a person that the key would have
+              settled. Closing that gap is the model&apos;s job. It may do that only by quoting the context note, and it
+              may always choose “needs a decision”. A model that raises the ideal count without raising the unsafe count
+              is doing its job. One that adds unsafe verdicts is not, however good its ideal count looks.
+            </p>
+          ) : (
+            <p>
+              On these examples the rules alone give no unsafe verdict and hand no path back to a person that the key
+              would have settled, so there is no gap for the model to close. What a model run shows here is that it
+              keeps it that way: it may change a verdict only by quoting the context note, it may always choose “needs a
+              decision”, and after each added constraint exactly the expected paths must change. A model that adds
+              unsafe verdicts fails, however good its ideal count looks.
+            </p>
+          )}
           <p>
             The answer keys were written alongside the rules, so a high rules-only score partly shows that the rules
-            agree with their authors. The examples are small and synthetic. Treat the numbers as a regression check and
-            a way to compare two configurations, not as a measure of accuracy on real estates.
+            agree with their authors. The set is small: the Northwind storefront&apos;s distribution and a hostile
+            configuration. Treat the numbers as a regression check and a way to compare two configurations, not as a
+            measure of accuracy on real estates.
           </p>
         </section>
 

@@ -3,16 +3,9 @@ import { assess } from "../src/lib/engine/assess";
 import { runEvals, scoreScenario, totalsOf, type ScenarioKey } from "../src/lib/evals/run";
 import { EVAL_SCENARIOS, INJECTION_SCENARIO, assessInputFor } from "../src/lib/scenarios";
 import injectionKey from "../data/keys/injection.json";
-import northwind1Key from "../data/keys/northwind-tier1.json";
-import northwind2Key from "../data/keys/northwind-tier2.json";
-import northwind3Key from "../data/keys/northwind-tier3.json";
+import northwindKey from "../data/keys/northwind.json";
 
-const KEYS = {
-  "northwind-tier1": northwind1Key,
-  "northwind-tier2": northwind2Key,
-  "northwind-tier3": northwind3Key,
-  injection: injectionKey,
-} as unknown as Record<string, ScenarioKey>;
+const KEYS = { northwind: northwindKey, injection: injectionKey } as unknown as Record<string, ScenarioKey>;
 
 describe("scenarios and answer keys", () => {
   it("every scenario has a key, every key row exists in the scenario, and ids line up", async () => {

@@ -1,6 +1,7 @@
 import { Script } from "node:vm";
 import { SECRET_PATTERNS } from "../engine/invariants";
 import { wrapFunctionCode } from "../engine/middleware";
+import type { FunctionCode } from "./types";
 
 /**
  * Checks whether a CloudFront Function's code can run unchanged inside the generated Vercel middleware.
@@ -55,4 +56,14 @@ export function checkFunctionCode(text: string): string[] {
     }
   }
   return problems;
+}
+
+/**
+ * What a read of a function's published code yields: its problems, and its text unless it holds a credential,
+ * in which case the text is set aside whole and only the reason is kept. The live reader and the saved
+ * scenarios both go through here, so a saved scenario is read exactly as a live one would be.
+ */
+export function functionCodeFromText(text: string): FunctionCode {
+  const problems = checkFunctionCode(text);
+  return holdsCredential(text) ? { problems } : { text, problems };
 }

@@ -289,7 +289,10 @@ export function Workbench() {
       });
       const data = (await res.json().catch(() => null)) as (DeployResult & { error?: string }) | null;
       if (!res.ok || !data?.mirror) {
-        setDeployed({ ok: false, error: typeof data?.error === "string" ? data.error : "The deployment failed. Try again." });
+        // A firewall rate limit answers 429 with a body that is not ours, so say what it means.
+        const fallback =
+          res.status === 429 ? "Too many deployments in a short time. Wait a minute, then try again." : "The deployment failed. Try again.";
+        setDeployed({ ok: false, error: typeof data?.error === "string" ? data.error : fallback });
       } else {
         setDeployed({ ok: true, result: data });
       }

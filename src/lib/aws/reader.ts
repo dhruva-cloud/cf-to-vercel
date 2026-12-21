@@ -7,7 +7,7 @@ import {
   ListDistributionsCommand,
 } from "@aws-sdk/client-cloudfront";
 import { awsCredentialsProvider } from "@vercel/oidc-aws-credentials-provider";
-import { MAX_FUNCTION_BYTES, checkFunctionCode, holdsCredential } from "../cloudfront/function-code";
+import { MAX_FUNCTION_BYTES, functionCodeFromText } from "../cloudfront/function-code";
 import { MANAGED_CACHE_POLICIES } from "../cloudfront/managed-policies";
 import type { FunctionCode, ResolvedCachePolicy, ResolvedFunctions, ResolvedResponseHeadersPolicies } from "../cloudfront/types";
 import { clean } from "../engine/util";
@@ -158,9 +158,8 @@ async function readFunction(client: CloudFrontLike, name: string): Promise<Funct
     } catch {
       return { problems: ["Its code is not valid UTF-8 text."] };
     }
-    const problems = checkFunctionCode(text);
     // Code that holds a credential is set aside whole: only the reason leaves this function.
-    return holdsCredential(text) ? { problems } : { text, problems };
+    return functionCodeFromText(text);
   } catch (e) {
     return { problems: [functionReadProblem(e)] };
   }

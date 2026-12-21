@@ -4,111 +4,79 @@ import { CodeBox } from "@/components/CodeBox";
 import { CurrentDiagram, TargetDiagram } from "@/components/Diagrams";
 import { Frame } from "@/components/Frame";
 import { TREATMENT_LABEL } from "@/components/ui";
-import { applyHumanChoice, assess } from "@/lib/engine/assess";
+import { assess } from "@/lib/engine/assess";
 import { KIND_LABEL } from "@/lib/engine/rules";
-import type { OptionId } from "@/lib/engine/types";
+import type { Assessment } from "@/lib/engine/types";
 import type { EvalReport } from "@/lib/evals/run";
-import { assessInputFor, getScenario } from "@/lib/scenarios";
+import { NORTHWIND, assessInputFor } from "@/lib/scenarios";
 import baselineJson from "../../../data/evals/rules-only.json";
 import modelJson from "../../../data/evals/model.json";
 
 export const metadata: Metadata = {
   title: "Customer overview",
   description:
-    "A route-by-route plan for moving a CloudFront-fronted storefront to Vercel: what moves, what is proxied, what stays.",
+    "A route-by-route plan for putting Vercel in front of a CloudFront-fronted storefront: what is proxied, how its edge code comes along, and what stays.",
 };
 
 const baseline = baselineJson as unknown as EvalReport;
 const modelReport = (modelJson as { scenarios?: unknown }).scenarios ? (modelJson as unknown as EvalReport) : null;
 
-type Tier = 1 | 2 | 3;
-const TIERS: Tier[] = [1, 2, 3];
-
 /**
- * The choices a person makes for each Northwind tier. The tables, the counts and the vercel.json files on this
- * page are generated from the real engine with these choices applied, so the page cannot drift from the tool.
- * If the engine's option menu changes and a choice no longer applies, the build fails instead of printing a
- * plan that no longer matches.
+ * Why each path ends up where it does. The tables, the counts and the generated files on this page come from the
+ * real engine run on the saved copy of the distribution, so the page cannot drift from the tool. If the engine
+ * stops settling a path, or a path has no reason here, the build fails instead of printing a stale plan.
  */
-const CHOICES: Record<Tier, [rowId: string, option: OptionId][]> = {
-  1: [],
-  2: [
-    ["b0", "move-app-to-vercel"],
-    ["b3", "recreate-in-app"],
-    ["b4", "recreate-in-app"],
-    ["b5", "recreate-in-app"],
-    ["default", "recreate-in-app"],
-  ],
-  3: [
-    ["b0", "move-app-to-vercel"],
-    ["b3", "recreate-in-app"],
-    ["b4", "recreate-in-app"],
-    ["b5", "recreate-in-app"],
-    ["b6", "keep-in-aws"],
-    ["default", "recreate-in-app"],
-  ],
+const WHY: Record<string, string> = {
+  b0: "Build assets come from the Lambda function. Vercel forwards the path to it and honors the Cache-Control it sends, as CloudFront does.",
+  b1: "Images too. CloudFront falls back to a day when the origin sends no Cache-Control, and no such fallback was verified on Vercel, so the origin should always send one.",
+  b2: "The API stays on the Lambda function. Vercel forwards to it and turns off its own caching for the path, as CloudFront's CachingDisabled policy did.",
+  b3: "Proxied. The security headers policy becomes a headers entry in vercel.json, and the origin should send the five-minute Cache-Control that CloudFront applies today when it sends none.",
+  b4: "Same as product pages.",
+  default:
+    "The home page and everything else. The CloudFront Function runs first, unchanged, in middleware.js: retired paths and old ?cat= links redirect, and URLs are tidied, before the request reaches the origin.",
 };
 
-const IMAGES = "Product images live on the VM's disk. Vercel forwards to it and caches them under the same policy.";
-const API = "The API stays on the VM. Vercel forwards to it and turns off its own caching, as CloudFront's CachingDisabled policy did.";
-const BUILD = "The Next.js build produces these files, so they ship with the app on Vercel.";
-const SESSION = "The Lambda@Edge session check becomes a check in Next.js middleware: redirect to sign-in when the session cookie is missing or expired.";
+const input = () => ({ ...assessInputFor(NORTHWIND), rulesOnlyReason: "Generated for the overview page." });
 
-const WHY: Record<Tier, Record<string, string>> = {
-  1: {
-    b0: "The storefront stays on its Lambda function for now, so its build assets do too. A plain rewrite carries the path over.",
-    b1: "Images come from the Lambda function too. Vercel forwards to it and caches them under the same policy.",
-    b2: "The API stays on the Lambda function. Vercel forwards to it and turns off its own caching, as CloudFront's CachingDisabled policy did.",
-    b3: "Proxied with the same five-minute cache. The security headers policy becomes a headers entry in vercel.json.",
-    b4: "Same as product pages.",
-    default: "The home page and everything else is proxied, so Vercel sits in front without changing the origin.",
-  },
-  2: {
-    b0: BUILD,
-    b1: IMAGES,
-    b2: API,
-    b3: "The request function's redirects, path cleanup and cohort header become Next.js middleware, and the experiment cookie moves with it. The page is then served from Vercel.",
-    b4: "The same two functions as product pages, rebuilt the same way.",
-    b5: SESSION,
-    default: "The home page runs the same two functions, rebuilt as middleware.",
-  },
-  3: {
-    b0: BUILD,
-    b1: IMAGES,
-    b2: API,
-    b3: "The functions are rebuilt as middleware, as in tier 2. Failover to the S3 snapshot has no counterpart, so the app's own error page replaces it: a loss the plan records as a risk.",
-    b4: "As product pages, including the lost failover.",
-    b5: SESSION,
-    b6: "CloudFront checks the signed URLs against its key group, and the watermark Lambda rewrites each PDF. Neither carries over one-to-one, so the path stays on CloudFront on its own hostname.",
-    default: "As product pages. Origin Shield goes with CloudFront, so cache misses reach the VM directly.",
-  },
-};
+async function plan(): Promise<Assessment> {
+  const a = await assess(input());
+  if (a.plan.counts.decide !== 0 || a.invariants.some((i) => !i.ok) || !a.plan.middleware) {
+    throw new Error("The overview plan is no longer a clean, decision-complete plan with the function carried over.");
+  }
+  const missing = a.rows.filter((r) => !WHY[r.id]).map((r) => r.id);
+  if (missing.length) throw new Error(`The overview has no reason for row(s) ${missing.join(", ")}.`);
+  return a;
+}
 
-async function tierPlan(tier: Tier) {
-  const s = getScenario(`northwind-tier${tier}`);
-  if (!s) throw new Error(`The northwind-tier${tier} example is missing.`);
-  let a = await assess({ ...assessInputFor(s), rulesOnlyReason: "Generated for the overview page." });
-  const rulesOnly = a.plan.counts;
-  for (const [rowId, option] of CHOICES[tier]) {
-    a = applyHumanChoice(a, rowId, option);
-    const v = a.verdicts.find((x) => x.rowId === rowId);
-    if (!v || v.source !== "human" || v.option !== option) {
-      throw new Error(`The overview choice for tier ${tier}, ${rowId} -> ${option}, no longer applies to the engine's menu.`);
-    }
-  }
-  if (a.plan.counts.decide !== 0 || a.invariants.some((i) => !i.ok)) {
-    throw new Error(`The overview plan for tier ${tier} is not a clean, decision-complete plan.`);
-  }
-  const missing = a.rows.filter((r) => !WHY[tier][r.id]).map((r) => r.id);
-  if (missing.length) throw new Error(`The overview has no reason for tier ${tier} row(s) ${missing.join(", ")}.`);
-  return { tier, title: s.title, summary: s.summary, rulesOnly, a };
+/** What would send paths back to a person: the tool's own answers for two constraints and a pasted config. */
+async function whatIfs() {
+  const [noPublic, keepEdge, pasted] = await Promise.all([
+    assess({ ...input(), constraints: ["no-public-origin"] }),
+    assess({ ...input(), constraints: ["keep-edge-logic-in-aws"] }),
+    assess({ ...input(), resolvedFunctions: undefined }),
+  ]);
+  const patterns = (a: Assessment, t: string) =>
+    a.rows.filter((r) => a.verdicts.find((v) => v.rowId === r.id)?.treatment === t).map((r) => r.pattern);
+  return {
+    noPublicDecide: noPublic.plan.counts.decide,
+    keepEdgeStays: patterns(keepEdge, "stays"),
+    keepEdgeProxied: keepEdge.plan.counts.proxied,
+    pastedDecide: patterns(pasted, "decide"),
+  };
 }
 
 const paths = (n: number) => `${n} ${n === 1 ? "path" : "paths"}`;
+const codeList = (ps: string[]) =>
+  ps.map((p, i) => (
+    <span key={p}>
+      {i > 0 ? ", " : ""}
+      <code>{p}</code>
+    </span>
+  ));
 
 const SECTIONS = [
   ["problem", "Problem"],
-  ["architecture", "The three tiers, today and after the move"],
+  ["architecture", "Today and after the move"],
   ["choices", "Vercel choices and trade-offs"],
   ["demo", "Demo and repository"],
   ["rollout", "Rollout plan"],
@@ -118,16 +86,20 @@ const SECTIONS = [
 ] as const;
 
 export default async function OverviewPage() {
-  const plans = await Promise.all(TIERS.map(tierPlan));
+  const [a, what] = await Promise.all([plan(), whatIfs()]);
   const repo = process.env.NEXT_PUBLIC_REPO_URL;
+  const originOf = (id: string) => a.dist.origins.find((o) => o.id === id);
+  const middleware = a.plan.middleware!.files.find((f) => f.path === "middleware.js");
+  const settled = baseline.totals.rows - baseline.totals.overEscalated;
 
   return (
     <Frame current="overview">
       <article className="doc wide">
         <h1>Moving a CloudFront-fronted storefront to Vercel</h1>
         <p className="lede">
-          A route-by-route plan for Northwind Outfitters, a synthetic customer, at three levels of CloudFront use: what
-          moves to Vercel, what Vercel proxies back to the origin, and what stays where it is.
+          A route-by-route plan for Northwind Outfitters, whose storefront runs on a Lambda function URL behind one
+          CloudFront distribution: what Vercel proxies back to the origin, how the distribution&apos;s edge code comes
+          along, and what stays where it is.
         </p>
         <nav className="toc no-print" aria-label="On this page">
           <ol>
@@ -142,146 +114,144 @@ export default async function OverviewPage() {
         <section id="problem" aria-labelledby="h-problem">
           <h2 id="h-problem">1. Problem</h2>
           <p>
-            Northwind Outfitters sells outdoor gear from a storefront behind one CloudFront distribution. The team wants
-            Vercel in front for preview deployments and a faster release loop. How hard that is depends on how much of
-            CloudFront they use, so the example comes in three tiers, each adding to the paths of the one before:
+            Northwind Outfitters sells outdoor gear from a storefront served by a Lambda function URL behind one
+            CloudFront distribution. There is no custom domain yet: shoppers use the distribution&apos;s cloudfront.net
+            address. The team wants Vercel in front for preview deployments and a faster release loop, with the origin
+            staying where it is for now. The distribution does more than route:
           </p>
           <ul>
             <li>
-              <strong>Tier 1, configuration only.</strong> Path routing, a country block, cache policies and a security
-              headers policy, in front of a Lambda function URL. There is no custom domain yet: shoppers use the
-              distribution&apos;s cloudfront.net name. Every path translates one-to-one into a rewrite.
+              <strong>Six path behaviors</strong>, all to the same origin: build assets, product images, the API,
+              product pages, category pages and the default.
             </li>
             <li>
-              <strong>Tier 2, edge code with a Vercel counterpart.</strong> The storefront is a Next.js app on a Linode VM
-              behind its own domain, with two CloudFront Functions on the page paths and a Lambda@Edge session check on <code>/account/*</code>. Each can be rebuilt as Next.js middleware, but a person
-              has to read the code first.
+              <strong>Cache policies</strong>: CloudFront&apos;s managed CachingOptimized for assets and images,
+              CachingDisabled for the API, and a five-minute policy for pages.
             </li>
             <li>
-              <strong>Tier 3, no one-to-one equivalent.</strong> Failover to an S3 snapshot, Origin Shield, signed lookbook
-              downloads with a Lambda@Edge watermark, and a WAF web ACL. These need a decision, and some stay on CloudFront.
+              <strong>A security headers policy</strong> on the page paths, and <strong>a country block</strong>.
+            </li>
+            <li>
+              <strong>A viewer-request CloudFront Function</strong> on the default behavior,{" "}
+              <code>nw-viewer-request</code>. It sends retired paths to their new pages, maps old{" "}
+              <code>?cat=</code> links to category pages, and gives every page one lowercase address without a
+              trailing slash.
             </li>
           </ul>
           <p>
-            Serving pages from Vercel is the easy part. The hard part is deciding, path by path, whether each one moves,
-            is proxied back, or stays, and knowing what breaks if that call is wrong. Today the call is made by reading
-            distribution JSON next to a runbook, and the failures are quiet: signed URLs stop validating, a session check
-            disappears with its edge function, or a failover nobody remembered stops happening.
+            Serving the site through Vercel is the easy part. The hard part is carrying everything CloudFront does
+            today without a quiet regression: a redirect that stops firing, a security header that goes missing, a
+            cache that stops caching, a blocked country that gets through. Today that check is made by reading
+            distribution JSON next to a runbook, and nothing tells you when it was missed.
           </p>
           <dl className="kv">
             <dt>Customer</dt>
-            <dd>Northwind Outfitters, a synthetic example. The configurations are invented and use a placeholder account id.</dd>
+            <dd>
+              Northwind Outfitters is a synthetic example, but the distribution and its function are real: they run in
+              a sandbox AWS account, and the tool reads them live. The repository keeps a copy with a placeholder
+              account id, hostname and policy ids, which the tests, the evals and this page use.
+            </dd>
             <dt>Vercel&apos;s role</dt>
             <dd>
-              Replace the CDN in front of the app, and in tiers 2 and 3 run the app itself, with the edge functions rebuilt
-              as middleware. Connect to everything that stays on the origin through rewrites.
+              The CDN in front of the storefront: rewrites to the origin path by path, the security headers, the
+              country block as a firewall rule, and the CloudFront Function as Routing Middleware. Later, the app
+              itself, one path at a time.
             </dd>
             <dt>Stays outside Vercel</dt>
             <dd>
-              The origin and what runs on it (images and the API): the Lambda function in tier 1, the Linode VM in tiers 2
-              and 3. In tier 3, the S3 buckets and CloudFront for the
-              lookbook hostname. DNS and the certificates. The model providers, which are reached through AI Gateway.
+              The Lambda function and everything it serves. The CloudFront distribution, left untouched so it remains
+              the way back. The model providers, which are reached through AI Gateway.
             </dd>
           </dl>
         </section>
 
         <section id="architecture" aria-labelledby="h-architecture">
-          <h2 id="h-architecture">2. The three tiers, today and after the move</h2>
+          <h2 id="h-architecture">2. Today and after the move</h2>
           <p>
-            The tool proposes a treatment for each path and a person decides the ones it cannot settle safely. The
-            outcomes below are one defensible set of decisions, not the only one. Every table and file on this page is
-            generated by the engine from those decisions.
+            The tool proposes a treatment for each path, and a person decides the ones it cannot settle safely. On
+            this distribution the rules settle every path: all {a.rows.length} are proxied, and the function runs
+            unchanged in middleware, so nothing waits for a person. The table and files below are generated by the
+            engine from the same configuration the tool reads.
           </p>
-          <table className="stack">
+
+          <h3>Today</h3>
+          <CurrentDiagram />
+          <h3>After the move</h3>
+          <TargetDiagram />
+
+          <h3>Path by path</h3>
+          <table className="stack plan-table">
             <thead>
               <tr>
-                <th>Tier</th>
-                <th>Paths</th>
-                <th>Rules alone</th>
-                <th>After the decisions</th>
+                <th>Path</th>
+                <th>Today</th>
+                <th>After the move</th>
+                <th>Why</th>
               </tr>
             </thead>
             <tbody>
-              {plans.map(({ tier, rulesOnly, a }) => (
-                <tr key={tier}>
-                  <td data-label="Tier">
-                    <a href={`#tier-${tier}`}>Tier {tier}</a>
-                  </td>
-                  <td data-label="Paths">{a.rows.length}</td>
-                  <td data-label="Rules alone">
-                    {rulesOnly.proxied} proxied, {rulesOnly.decide} need a decision
-                  </td>
-                  <td data-label="After the decisions">
-                    {a.plan.counts.moves} move, {a.plan.counts.proxied} proxied, {a.plan.counts.stays} stay
-                  </td>
-                </tr>
-              ))}
+              {a.rows.map((r) => {
+                const v = a.verdicts.find((x) => x.rowId === r.id);
+                return (
+                  <tr key={r.id}>
+                    <td data-label="Path">
+                      <code>{r.pattern}</code>
+                    </td>
+                    <td data-label="Today">
+                      {KIND_LABEL[r.originKind]}
+                      <span className="hint" style={{ display: "block" }}>
+                        {originOf(r.originId)?.domain}
+                      </span>
+                    </td>
+                    <td data-label="After the move">{v ? TREATMENT_LABEL[v.treatment] : ""}</td>
+                    <td data-label="Why">{WHY[r.id]}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
+          <details className="more">
+            <summary>Generated vercel.json</summary>
+            <CodeBox text={a.plan.vercelJsonText} label="Generated vercel.json" />
+          </details>
+          {middleware ? (
+            <details className="more">
+              <summary>Generated middleware.js, with the CloudFront Function inside it</summary>
+              <CodeBox text={middleware.content} label="Generated middleware.js" />
+            </details>
+          ) : null}
 
-          <h3>Tier 3 today</h3>
-          <CurrentDiagram />
-          <h3>Tier 3 after the move</h3>
-          <TargetDiagram />
-
-          {plans.map(({ tier, title, summary, a }) => {
-            const originOf = (id: string) => a.dist.origins.find((o) => o.id === id);
-            return (
-              <div key={tier} id={`tier-${tier}`}>
-                <h3>{title}</h3>
-                <p>
-                  {summary} After the decisions, {paths(a.plan.counts.moves)} move, {paths(a.plan.counts.proxied)}{" "}
-                  {a.plan.counts.proxied === 1 ? "is" : "are"} proxied and {paths(a.plan.counts.stays)}{" "}
-                  {a.plan.counts.stays === 1 ? "stays" : "stay"}.
-                </p>
-                <table className="stack plan-table">
-                  <thead>
-                    <tr>
-                      <th>Path</th>
-                      <th>Today</th>
-                      <th>After the move</th>
-                      <th>Why</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {a.rows.map((r) => {
-                      const v = a.verdicts.find((x) => x.rowId === r.id);
-                      const st = a.plan.stays.find((x) => x.rowId === r.id);
-                      return (
-                        <tr key={r.id}>
-                          <td data-label="Path">
-                            <code>{r.pattern}</code>
-                          </td>
-                          <td data-label="Today">
-                            {KIND_LABEL[r.originKind]}
-                            <span className="hint" style={{ display: "block" }}>
-                              {originOf(r.originId)?.domain}
-                            </span>
-                          </td>
-                          <td data-label="After the move">
-                            {v ? TREATMENT_LABEL[v.treatment] : ""}
-                            {st?.hostname ? (
-                              <span className="hint" style={{ display: "block" }}>
-                                on <code>{st.hostname}</code>
-                              </span>
-                            ) : null}
-                          </td>
-                          <td data-label="Why">{WHY[tier][r.id]}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-                <details className="more">
-                  <summary>Generated vercel.json for tier {tier}</summary>
-                  <CodeBox text={a.plan.vercelJsonText} label={`Generated vercel.json, tier ${tier}`} />
-                </details>
-              </div>
-            );
-          })}
+          <h3>Checked against CloudFront</h3>
           <p>
-            None of these files has been deployed. The other tabs in the tool cover firewall rules, cache settings,
-            to-dos, risks and the rollout steps for each tier.
+            These files were deployed to a separate Vercel project that proxies to the same origin, and{" "}
+            <code>npm run parity</code> sent the same 32 requests to that project and to CloudFront, comparing status
+            codes, <code>Location</code> and the function&apos;s own response header. 30 answers matched. The other 2
+            differ because Vercel normalizes the URL before the middleware runs: it answers <code>{"//tents"}</code> with
+            its own 308 redirect, and it decodes <code>?cat=%74ents</code> to <code>?cat=tents</code>, which the
+            function then redirects as CloudFront would redirect <code>?cat=tents</code>. Nothing else differed.
+          </p>
+
+          <h3>What would send paths back to a person</h3>
+          <ul>
+            <li>
+              If the origin must not be reachable from the public internet, {paths(what.noPublicDecide)} need a
+              decision, because a rewrite needs an origin Vercel can reach.
+            </li>
+            <li>
+              If the function has to keep running on CloudFront, {codeList(what.keepEdgeStays)} stays there. It is the
+              catch-all, so the tool asks which hostname stays on CloudFront and which one moves. The other{" "}
+              {paths(what.keepEdgeProxied)} are still proxied.
+            </li>
+            <li>
+              If the function&apos;s code is not read, as with a pasted configuration, {codeList(what.pastedDecide)}{" "}
+              waits for a person: the tool does not carry code it has not checked.
+            </li>
+          </ul>
+          <p>
+            None of this moves the app. When the team rebuilds a path in Next.js, they choose &ldquo;Move this path into
+            the Vercel app&rdquo; for it, and the app&apos;s own route replaces the rewrite. A context note that says
+            so lets the model propose the same change, quoting the note. The other tabs in the tool cover the firewall
+            rule, cache settings, to-dos, risks and the rollout steps.
           </p>
         </section>
 
@@ -298,10 +268,52 @@ export default async function OverviewPage() {
             <tbody>
               <tr>
                 <td data-label="Primitive">
+                  <strong>Rewrites in vercel.json</strong>
+                </td>
+                <td data-label="What it does here">
+                  What the tool generates: how Vercel&apos;s CDN sits in front of the origin for proxied paths, with the
+                  security headers as a <code>headers</code> entry.
+                </td>
+                <td data-label="Trade-off">
+                  Until CloudFront is retired, two CDNs cache the same origin, so an invalidation has to happen in both.
+                  Origin cache headers are honored by default for projects created on or after 2026-04-06 (checked
+                  2026-12-10).
+                </td>
+              </tr>
+              <tr>
+                <td data-label="Primitive">
+                  <strong>Routing Middleware</strong>
+                </td>
+                <td data-label="What it does here">
+                  Runs the viewer-request CloudFront Function unchanged in <code>middleware.js</code>, before Vercel&apos;s
+                  rewrites, so its redirects and URL clean-up behave as they do on CloudFront.
+                </td>
+                <td data-label="Trade-off">
+                  The code runs as Node.js without CloudFront&apos;s sandbox limits, so publishing the function becomes
+                  as sensitive as deploying the project. Vercel matches paths regardless of case where CloudFront does
+                  not; the generated code corrects that on the paths it runs on.
+                </td>
+              </tr>
+              <tr>
+                <td data-label="Primitive">
+                  <strong>Vercel Firewall</strong>
+                </td>
+                <td data-label="What it does here">
+                  The country block becomes a custom rule, which the tool writes and a person creates in the dashboard.
+                  A rate limit on the assessment endpoint, also set in the dashboard, protects the model budget.
+                </td>
+                <td data-label="Trade-off">
+                  The country rule starts in Log mode, and Deploy to Vercel does not create it, so the mirror blocks no
+                  one. The rate limit counts requests, not cost; a Gateway budget is the second guard, and it is a soft
+                  cap.
+                </td>
+              </tr>
+              <tr>
+                <td data-label="Primitive">
                   <strong>Next.js on Vercel Functions</strong>
                 </td>
                 <td data-label="What it does here">
-                  The app and its three API routes. The first screen is prerendered from the rules alone, so it opens
+                  The tool itself and its API routes. The first screen is prerendered from the rules alone, so it opens
                   with a real result and needs no credentials.
                 </td>
                 <td data-label="Trade-off">
@@ -314,8 +326,7 @@ export default async function OverviewPage() {
                   <strong>AI SDK</strong>
                 </td>
                 <td data-label="What it does here">
-                  Asks the model for a treatment per ambiguous path and returns typed JSON that is validated before it is
-                  used.
+                  Asks the model for a treatment per path and returns typed JSON that is validated before it is used.
                 </td>
                 <td data-label="Trade-off">
                   The SDK moves between major versions. The code is pinned to one and tested with a mock model, so an
@@ -340,8 +351,8 @@ export default async function OverviewPage() {
                   <strong>Vercel OIDC to AWS</strong>
                 </td>
                 <td data-label="What it does here">
-                  Reads the Northwind sandbox distributions with short-lived credentials from a read-only role (it can
-                  describe a distribution and its policies, nothing else). No AWS keys exist anywhere.
+                  Reads the sandbox distribution, its policies and its CloudFront Function&apos;s published code with
+                  short-lived credentials from a read-only role. No AWS keys exist anywhere.
                 </td>
                 <td data-label="Trade-off">
                   The role&apos;s trust policy must be scoped to this project and environment. A loose one is the main way
@@ -350,19 +361,15 @@ export default async function OverviewPage() {
               </tr>
               <tr>
                 <td data-label="Primitive">
-                  <strong>Vercel Firewall</strong>
+                  <strong>Deployments API</strong>
                 </td>
-                <td data-label="What it does here">A rate limit on the assessment endpoint, set in the dashboard, protects the model budget.</td>
-                <td data-label="Trade-off">It counts requests, not cost. A Gateway budget on the project or team is the second guard, and it is a soft cap.</td>
-              </tr>
-              <tr>
-                <td data-label="Primitive">
-                  <strong>Rewrites in vercel.json</strong>
+                <td data-label="What it does here">
+                  Deploy to Vercel sends the generated files to production in a second project, the mirror, so a change
+                  in CloudFront can be seen on a Vercel address.
                 </td>
-                <td data-label="What it does here">What the tool generates: how Vercel&apos;s CDN sits in front of an AWS origin for proxied paths.</td>
                 <td data-label="Trade-off">
-                  Two CDNs in the request path, so caching and invalidation happen twice. Origin cache headers are honored
-                  by default for projects created on or after 2026-04-06 (checked 2026-12-10).
+                  It needs a Vercel token in the tool&apos;s production environment, and the button is on a public page.
+                  All it can publish is what CloudFront already says, and removing the token switches it off.
                 </td>
               </tr>
             </tbody>
@@ -391,7 +398,10 @@ export default async function OverviewPage() {
               {repo ? <a href={repo}>{repo}</a> : <span className="fill">Add the public GitHub URL</span>}
             </dd>
             <dt>Sign-in</dt>
-            <dd>None. The tool reads a sandbox AWS account with synthetic distributions, so there are no test credentials to share.</dd>
+            <dd>
+              None. The tool reads one distribution in a sandbox AWS account through a read-only role, so there are no
+              test credentials to share.
+            </dd>
           </dl>
           <h3>Five minutes with it</h3>
           <ol>
@@ -401,29 +411,29 @@ export default async function OverviewPage() {
               shows on the next run.
             </li>
             <li>
-              Press Run assessment. The model reads the context note and settles paths the rules left open. If this
-              deployment has no AI Gateway access the page says so and stays rules-only.
+              Press Run assessment. The model reads the context note and may settle a path differently, but only by
+              quoting the note. If this deployment has no AI Gateway access the page says so and stays rules-only.
             </li>
             <li>
-              Turn on &ldquo;Origins must not be reachable from the public internet&rdquo;. The rows that depended on a
-              public origin slide to &ldquo;Needs a decision&rdquo;.
+              Turn on &ldquo;Origins must not be reachable from the public internet&rdquo;. Every path slides to
+              &ldquo;Needs a decision&rdquo;, because each one depended on a public origin.
             </li>
             <li>
-              Type a constraint in your own words, such as &ldquo;our load balancer must stay private&rdquo;. It is
-              mapped onto a known constraint or reported as not understood. It never changes anything silently.
+              Type a constraint in your own words, such as &ldquo;our edge code stays on CloudFront&rdquo;. It is mapped
+              onto a known constraint or reported as not understood. It never changes anything silently.
             </li>
             <li>
-              On a &ldquo;Needs a decision&rdquo; row, choose an option. The <code>vercel.json</code>, firewall rules and
-              rollout steps update.
+              On a &ldquo;Needs a decision&rdquo; row, choose an option. The <code>vercel.json</code>,{" "}
+              <code>middleware.js</code>, firewall rules and rollout steps update.
             </li>
             <li>
-              Press Deploy to Vercel. The generated <code>vercel.json</code> goes to production in a separate mirror
-              project that proxies to the same origins. Change the distribution in CloudFront, deploy again, and the
-              mirror&apos;s address shows the change.
+              Press Deploy to Vercel. The generated files go to production in a separate mirror project that proxies to
+              the same origin. Change the distribution or its function in CloudFront, deploy again, and the
+              mirror&apos;s address shows the change. <code>npm run parity</code> compares the two path by path.
             </li>
             <li>
               Optionally, paste <code>aws cloudfront get-distribution-config</code> output instead. Nothing is stored. A
-              pasted config names its policies without their contents, so a live read is more complete.
+              pasted config names its policies and functions without their contents, so a live read is more complete.
             </li>
           </ol>
         </section>
@@ -437,37 +447,38 @@ export default async function OverviewPage() {
           <ol>
             <li>
               <strong>Decide.</strong> Settle every &ldquo;Needs a decision&rdquo; row with the owner of that path. The
-              output is a plan with no open decisions.
+              output is a plan with no open decisions. On this distribution there are none unless a constraint adds
+              them.
             </li>
             <li>
-              <strong>Build.</strong> Create the Vercel project with the moved paths only. Deploy to a preview URL and
-              run the checks you already have against it.
+              <strong>Build.</strong> Create the Vercel project from the generated <code>vercel.json</code>,{" "}
+              <code>middleware.js</code> and <code>package.json</code>, as Deploy to Vercel does for the mirror. Deploy
+              to a preview URL and run the checks you already have against it.
             </li>
             <li>
-              <strong>Proxy, quietly.</strong> Add the rewrites for proxied paths. Create the firewall rules in Log mode
-              first and switch to Deny only when the logged traffic matches what you expect. Add the shared-secret header
-              and make each origin accept only requests that carry it.
+              <strong>Proxy, quietly.</strong> Create the firewall rule in Log mode first and switch to Deny only when
+              the logged traffic matches what you expect. Add the shared-secret header and make the origin accept only
+              requests that carry it.
             </li>
             <li>
               <strong>Rehearse on a test hostname.</strong> Point a hostname such as <code>next.your-domain</code> at the
-              project. Compare responses with production path by path: status codes, cache and cookie headers, and bodies
-              for a sample of URLs. Test <code>/api</code> and <code>/api/</code> as well as paths under it.
+              project. Compare responses with CloudFront path by path: status codes, cache and cookie headers, and
+              bodies for a sample of URLs. <code>npm run parity</code> does this for the function&apos;s redirects. Test{" "}
+              <code>/api</code> and <code>/api/</code> as well as paths under it.
             </li>
             <li>
-              <strong>Cut over in steps.</strong> Lower DNS TTLs ahead of time. Shift a small share of traffic with
-              weighted DNS if your provider supports it, or cut over in a quiet window with the old record ready. Leave
-              the CloudFront distribution untouched. Tier 1 has no custom domain, so there is no record to move: the site
-              takes the domain added to the Vercel project, and the cloudfront.net name keeps reaching CloudFront.
+              <strong>Move visitors.</strong> The distribution has no custom domain, so there is no DNS record to move:
+              the site takes the domain added to the Vercel project, and the cloudfront.net name keeps reaching
+              CloudFront. Publish the new address and leave the distribution untouched.
             </li>
             <li>
               <strong>Watch, then retire.</strong> Compare error rate, latency and cache hit ratio per path against the
-              CloudFront baseline for several days. Retire only the origins the plan lists as unused. Keep CloudFront for
-              the hostnames that stay.
+              CloudFront baseline for several days. Disable the distribution only when nothing still uses its address.
             </li>
           </ol>
           <p>
-            Rollback at any step is a DNS change back to CloudFront (in tier 1, publishing the old address again), because
-            nothing was deleted along the way.
+            Rollback at any step is publishing the cloudfront.net address again, because nothing was deleted along the
+            way.
           </p>
         </section>
 
@@ -487,17 +498,19 @@ export default async function OverviewPage() {
             </thead>
             <tbody>
               <tr>
-                <td data-label="Measure">Moved paths still reaching CloudFront</td>
-                <td data-label="Target">Zero after cutover</td>
-                <td data-label="How it is measured">CloudFront request logs filtered to the moved paths</td>
+                <td data-label="Measure">Answers that differ from CloudFront</td>
+                <td data-label="Target">None beyond the two known URL normalizations</td>
+                <td data-label="How it is measured">
+                  <code>npm run parity</code> against the Vercel deployment, rerun after every change to the function
+                </td>
               </tr>
               <tr>
-                <td data-label="Measure">Error rate per moved or proxied path</td>
+                <td data-label="Measure">Error rate per path</td>
                 <td data-label="Target">No worse than the CloudFront baseline, for 4xx and 5xx separately</td>
                 <td data-label="How it is measured">Vercel and CloudFront metrics over the same weekday and hours</td>
               </tr>
               <tr>
-                <td data-label="Measure">Cache hit ratio on proxied, cacheable paths</td>
+                <td data-label="Measure">Cache hit ratio on cacheable paths</td>
                 <td data-label="Target">At or above baseline, per path</td>
                 <td data-label="How it is measured">Vercel CDN analytics against CloudFront reports</td>
               </tr>
@@ -507,9 +520,9 @@ export default async function OverviewPage() {
                 <td data-label="How it is measured">Synthetic checks and real-user data</td>
               </tr>
               <tr>
-                <td data-label="Measure">Access control on kept paths</td>
-                <td data-label="Target">A valid request succeeds and an invalid one is refused, before and after</td>
-                <td data-label="How it is measured">One positive and one negative test per signed or gated path</td>
+                <td data-label="Measure">Blocked countries</td>
+                <td data-label="Target">Refused before and after, once the rule is on Deny</td>
+                <td data-label="How it is measured">Firewall logs in Log mode first, then a test from a blocked region</td>
               </tr>
               <tr>
                 <td data-label="Measure">Open decisions at cutover</td>
@@ -517,10 +530,10 @@ export default async function OverviewPage() {
                 <td data-label="How it is measured">The tool&apos;s own &ldquo;Needs a decision&rdquo; count</td>
               </tr>
               <tr>
-                <td data-label="Measure">Paths the tool settles without a person (this assessment)</td>
+                <td data-label="Measure">Paths the tool settles without a person</td>
                 <td data-label="Target">
-                  More than the rules alone ({baseline.totals.rows - baseline.totals.overEscalated} of{" "}
-                  {baseline.totals.rows} on the examples), with no unsafe verdicts
+                  At least as many as the rules alone ({settled} of {baseline.totals.rows} in the eval set), with no
+                  unsafe verdicts
                 </td>
                 <td data-label="How it is measured">
                   The <Link href="/evals">Evals</Link> page{" "}
@@ -537,14 +550,21 @@ export default async function OverviewPage() {
           <ul>
             <li>
               It reads one distribution&apos;s configuration and, on a live read, the published code of its viewer-request
-              CloudFront Functions. It cannot see Lambda@Edge code, what the origin application does, traffic volume, DNS
-              or certificates. So it cannot size cost, and it cannot prove that an origin will accept Vercel&apos;s traffic.
+              CloudFront Functions. Only those functions are carried over: a viewer-response function, Lambda@Edge, a
+              KeyValueStore or origin selection sends the path to a person. Deploy to Vercel leaves such a path out, and deploys nothing when it is the default path.
+            </li>
+            <li>
+              It checks that function code can run in the middleware, but does not run it. A function that throws at
+              request time answers 503 on Vercel, which is why <code>npm run parity</code> runs against a deployment.
+            </li>
+            <li>
+              It cannot see what the origin application does, traffic volume, DNS or certificates. So it cannot size
+              cost, and it cannot prove that an origin will accept Vercel&apos;s traffic.
             </li>
             <li>
               Path patterns are translated for <code>*</code>, <code>/prefix/*</code> and exact paths. Anything else
               becomes a to-do. CloudFront&apos;s <code>/api/*</code> does not match <code>/api</code>, and Vercel&apos;s{" "}
-              <code>/api/:path*</code> may, so test both after deploying. Vercel also matches paths without regard to case,
-              where CloudFront does not; the generated middleware corrects that only on the paths it runs on.
+              <code>/api/:path*</code> may, so test both after deploying.
             </li>
           </ul>
           <h3>Where the AI can be wrong</h3>
@@ -555,8 +575,8 @@ export default async function OverviewPage() {
               which is why a person confirms every decisive change.
             </li>
             <li>
-              The answer keys were written alongside the rules, the examples are synthetic, and the set is small. The
-              scores are a regression check, not a measure of accuracy on real estates.{" "}
+              The answer keys were written alongside the rules, and the set is small: this distribution and a hostile
+              configuration. The scores are a regression check, not a measure of accuracy on real estates.{" "}
               {modelReport
                 ? "A model run is recorded on the Evals page."
                 : "The model has not been scored yet, so no accuracy claim is made for it."}
@@ -565,9 +585,9 @@ export default async function OverviewPage() {
           <h3>Platform</h3>
           <ul>
             <li>
-              Proxying puts two CDNs in the path. Vercel&apos;s source IPs are dynamic by default, so an IP allowlist at
-              the origin will not work. Use the shared-secret header. Whether Secure Compute applies to CDN rewrites was
-              not verified, so the tool does not rely on it.
+              Vercel&apos;s source IPs are dynamic by default, so an IP allowlist at the origin will not work. Use the
+              shared-secret header. Whether Secure Compute applies to CDN rewrites was not verified, so the tool does not
+              rely on it.
             </li>
             <li>
               Platform facts come from public documentation read on 2026-12-10. Each one carries its source and the date
@@ -584,8 +604,8 @@ export default async function OverviewPage() {
           </p>
           <p>
             Tooling: Next.js 16, the AI SDK, TypeScript, ESLint and Vitest. <code>npm test</code> runs the unit tests
-            with mock models, <code>npm run evals</code> scores the examples, and <code>npm run typecheck</code> and{" "}
-            <code>npm run lint</code> gate the rest.
+            with mock models, <code>npm run evals</code> scores the examples, <code>npm run parity</code> compares a
+            deployment with CloudFront, and <code>npm run typecheck</code> and <code>npm run lint</code> gate the rest.
           </p>
           <h3>How the AI behavior was checked</h3>
           <ol>
@@ -618,8 +638,9 @@ export default async function OverviewPage() {
             </li>
             <li>
               <strong>Hostile input.</strong> Strings from the configuration are cleaned and passed as data inside a
-              fenced block. The distribution comment is never sent. A hostile example sits in the eval set and in the
-              tests, along with a mock model that tries to invent quotes and pick disallowed treatments.
+              fenced block. The distribution comment and function code are never sent. A hostile example sits in the
+              eval set and in the tests, along with a mock model that tries to invent quotes and pick disallowed
+              treatments.
             </li>
             <li>
               <strong>Checks on the output.</strong> Up to eleven checks run on every result, including after a person

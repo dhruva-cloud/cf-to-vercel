@@ -1,6 +1,5 @@
 /** Builders for CloudFront-shaped fixtures, so tests state only what they care about. */
-import { readFileSync } from "node:fs";
-import { assessInputFor, getScenario } from "../src/lib/scenarios";
+import { NORTHWIND, assessInputFor } from "../src/lib/scenarios";
 
 export const items = <T>(list: T[]) => ({ Quantity: list.length, Items: list });
 
@@ -156,10 +155,13 @@ export function smallEstate() {
   });
 }
 
-/** The Northwind viewer-request CloudFront Function (tests/fixtures/nw-viewer-request.js). */
-export const NW_FUNCTION = readFileSync(new URL("./fixtures/nw-viewer-request.js", import.meta.url), "utf8");
+/** The Northwind viewer-request CloudFront Function, as the saved scenario carries it (data/scenarios/northwind.json). */
+export const NW_FUNCTION = `${NORTHWIND.functions!["nw-viewer-request"].join("\n")}\n`;
 
-/** Paths and what CloudFront answered with that function on the default behavior: a redirect, or "pass" to the origin. */
+/**
+ * Paths and what the sandbox CloudFront distribution answered with that function on its default behavior: a
+ * redirect, or "pass" to the origin.
+ */
 export const CLOUDFRONT_ANSWERS: Record<string, [number, string, string] | "pass"> = {
   "/Shop": [301, "/", "fixed-redirect"],
   "/shop": [301, "/", "fixed-redirect"],
@@ -193,12 +195,20 @@ export const CLOUDFRONT_ANSWERS: Record<string, [number, string, string] | "pass
   "/": "pass",
 };
 
+/** The Northwind configuration without its CloudFront Function: routing, geo, caching and headers only. */
+export function northwindWithoutFunction() {
+  const config = structuredClone(NORTHWIND.config) as { DistributionConfig: { DefaultCacheBehavior: Record<string, unknown> } };
+  config.DistributionConfig.DefaultCacheBehavior.FunctionAssociations = items([]);
+  return config;
+}
+
 /**
- * Northwind tier 1 with a CloudFront Function attached to its default behavior, as on the live distribution,
- * plus the function's code as the AWS reader would resolve it.
+ * The Northwind storefront as a live read returns it: the configuration with its CloudFront Function on the
+ * default behavior, and the function's code as the AWS reader resolves it. Each option changes one thing:
+ * the function's event type, its code (and the problems the reader found in it), or whether the code was read.
  */
-export function tier1WithFunction(o: { eventType?: string; code?: string; problems?: string[]; read?: boolean } = {}) {
-  const base = assessInputFor(getScenario("northwind-tier1")!);
+export function northwindLive(o: { eventType?: string; code?: string; problems?: string[]; read?: boolean } = {}) {
+  const base = assessInputFor(NORTHWIND);
   const config = structuredClone(base.config) as { DistributionConfig: { DefaultCacheBehavior: Record<string, unknown> } };
   config.DistributionConfig.DefaultCacheBehavior.FunctionAssociations = items([
     { EventType: o.eventType ?? "viewer-request", FunctionARN: "arn:aws:cloudfront::111122223333:function/nw-viewer-request" },

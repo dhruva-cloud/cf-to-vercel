@@ -41,7 +41,7 @@ code to AI Gateway with the project's OIDC token. Use a key only for local work 
 Cost: AI Gateway usage is billed to your team at the model's list price, and Vercel's model pages say teams
 that have never paid get $5 of credit every 30 days (checked 2026-12-10). One assessment of a five-path example
 (since removed) was about 3,000 input tokens and probably around 1,000 output tokens, which is a cent or two
-with the default model. The Northwind tiers have six to eight paths, so expect somewhat more. That is an
+with the default model. The Northwind distribution has six paths, so expect about the same. That is an
 estimate: the input size was measured on the old example, the output size was not measured at all, because no
 real model could be called from the build environment.
 
@@ -60,12 +60,13 @@ real model could be called from the build environment.
 
 A public URL that can spend money needs a ceiling. Do all three, and test them.
 
-1. **Rate limit the endpoint.** Project > **Firewall** > **Configure** > **+ New Rule**. If: **Request Path**
-   equals `/api/assess`. Then: **Rate Limit**, Fixed Window, for example 10 requests per 60 seconds, keyed on
-   IP, with the default action (429). Start with **Log** to see what it would catch, then change the action,
+1. **Rate limit the endpoints.** Project > **Firewall** > **Configure** > **+ New Rule**. If: **Request Path**
+   equals `/api/assess`, **or** **Request Path** equals `/api/deploy` (the button that publishes to the mirror
+   is on a public page too). Then: **Rate Limit**, Fixed Window, for example 10 requests per 60 seconds, keyed
+   on IP, with the default action (429). Start with **Log** to see what it would catch, then change the action,
    then **Review Changes** and **Publish**. Per Vercel's docs, rate limiting is available on every plan; Hobby
-   gets one rate-limit rule per project and windows between 10 seconds and 10 minutes. Counters are kept per
-   region, so treat the number as approximate.
+   gets one rate-limit rule per project and windows between 10 seconds and 10 minutes, which is why both paths
+   share one rule. Counters are kept per region, so treat the number as approximate.
 2. **Set an AI Gateway budget.** A budget can cover the team, a project, an API key or a team member, and
    which ones apply depends on how a request authenticates. A deployment on Vercel authenticates with its
    project's OIDC token and holds no key, so the budgets that see it are the **project** budget (the docs say
@@ -81,7 +82,7 @@ A public URL that can spend money needs a ceiling. Do all three, and test them.
    immediately. The public demo then still works.
 
 When the rate limit trips, the page says "Too many assessments in a short time. Wait a minute, then run it
-again." When a budget is spent, the Gateway refuses the model call with HTTP 402, and the app shows the rules-only
+again." (or "Too many deployments…" for the Deploy button). When a budget is spent, the Gateway refuses the model call with HTTP 402, and the app shows the rules-only
 result with a banner that says "the model budget for this period is used up". That mapping is tested against
 mock errors shaped like the documented response; a real 402 has not been seen.
 
