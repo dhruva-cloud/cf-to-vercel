@@ -1,10 +1,11 @@
 "use client";
 
 import { useId } from "react";
-import { KIND_LABEL } from "@/lib/engine/rules";
+import { KIND_LABEL, optionOf } from "@/lib/engine/rules";
 import {
   PRESETS,
   type Assessment,
+  type OptionDef,
   type OptionId,
   type PresetId,
   type Row,
@@ -28,6 +29,20 @@ interface Props {
   busy: boolean;
   changes: Record<string, RowChange>;
   onChoose: (rowId: string, option: OptionId | null) => void;
+}
+
+/**
+ * The tool's own verdict on a row, before any choice of yours, and the option it stands for.
+ * "Tool's choice" and "Suggested" in the chooser describe this, so they match what the plan builds.
+ */
+interface ToolPick {
+  treatment: Treatment;
+  option: OptionDef | undefined;
+}
+
+function toolPick(row: Row, v: Verdict | undefined): ToolPick {
+  const treatment = v?.treatment ?? row.ruleDefault;
+  return { treatment, option: optionOf(row, { treatment, option: v?.option }) };
 }
 
 export function RouteTable({ assessment, busy, changes, onChoose }: Props) {
@@ -56,7 +71,7 @@ export function RouteTable({ assessment, busy, changes, onChoose }: Props) {
               position={i + 1}
               row={row}
               verdict={verdict}
-              toolTreatment={base.get(row.id)?.treatment ?? row.ruleDefault}
+              tool={toolPick(row, base.get(row.id))}
               origin={origins.get(row.originId)}
               change={changes[row.id]}
               onChoose={onChoose}
@@ -79,7 +94,7 @@ function RouteRow({
   position,
   row,
   verdict,
-  toolTreatment,
+  tool,
   origin,
   change,
   onChoose,
@@ -87,14 +102,14 @@ function RouteRow({
   position: number;
   row: Row;
   verdict: Verdict;
-  toolTreatment: Treatment;
+  tool: ToolPick;
   origin: Origin | undefined;
   change: RowChange | undefined;
   onChoose: Props["onChoose"];
 }) {
   const undecided = verdict.treatment === "decide";
-  const suggested = row.options.find((o) => o.id === row.suggestedOption);
-  // An undecided row shows a ghost marker where the suggested option would put it.
+  // An undecided row shows a ghost marker where the tool's suggested option would put it.
+  const suggested = undecided && tool.option?.treatment !== "decide" ? tool.option : undefined;
   const lane = LANE_OF[undecided ? (suggested?.treatment ?? "proxied") : verdict.treatment];
   const laneLabel = undecided
     ? `Undecided${suggested ? `, suggested: ${TREATMENT_LABEL[suggested.treatment]}` : ""}`
@@ -142,9 +157,9 @@ function RouteRow({
           <p className="hint">Affected by: {verdict.because.map((p) => PRESETS[p].label).join("; ")}</p>
         ) : null}
         {undecided ? (
-          <Chooser row={row} verdict={verdict} toolTreatment={toolTreatment} onChoose={onChoose} emphasise />
+          <Chooser row={row} verdict={verdict} tool={tool} onChoose={onChoose} emphasise />
         ) : null}
-        <Details row={row} verdict={verdict} toolTreatment={toolTreatment} onChoose={onChoose} showChooser={!undecided} />
+        <Details row={row} verdict={verdict} tool={tool} onChoose={onChoose} showChooser={!undecided} />
       </div>
     </li>
   );
@@ -153,19 +168,22 @@ function RouteRow({
 function Chooser({
   row,
   verdict,
-  toolTreatment,
+  tool,
   onChoose,
   emphasise,
 }: {
   row: Row;
   verdict: Verdict;
-  toolTreatment: Treatment;
+  tool: ToolPick;
   onChoose: Props["onChoose"];
   emphasise: boolean;
 }) {
   const id = useId();
   const current: string = verdict.source === "human" ? (verdict.option ?? "") : "";
-  const shown = row.options.find((o) => o.id === (current || row.suggestedOption));
+  // Your pick if you made one, otherwise the option behind the tool's verdict (not the rules' suggestion,
+  // which the model may have overridden with a quote from the note).
+  const shown = current ? row.options.find((o) => o.id === current) : tool.option;
+  const toolWord = tool.treatment === "decide" ? "Suggested" : "Tool's choice";
   const groups = (["moves", "proxied", "stays", "decide"] as Treatment[])
     .map((t) => ({ t, opts: row.options.filter((o) => o.treatment === t) }))
     .filter((g) => g.opts.length > 0);
@@ -178,14 +196,14 @@ function Chooser({
         onChange={(e) => onChoose(row.id, e.target.value === "" ? null : (e.target.value as OptionId))}
       >
         <option value="">
-          {toolTreatment === "decide" ? "Not chosen yet" : `Tool's choice: ${TREATMENT_LABEL[toolTreatment]}`}
+          {tool.treatment === "decide" ? "Not chosen yet" : `Tool's choice: ${TREATMENT_LABEL[tool.treatment]}`}
         </option>
         {groups.map((g) => (
           <optgroup key={g.t} label={TREATMENT_LABEL[g.t]}>
             {g.opts.map((o) => (
               <option key={o.id} value={o.id}>
                 {o.label}
-                {o.id === row.suggestedOption ? " (suggested)" : ""}
+                {o.id === tool.option?.id ? ` (${toolWord.toLowerCase()})` : ""}
               </option>
             ))}
           </optgroup>
@@ -193,7 +211,7 @@ function Chooser({
       </select>
       {shown ? (
         <p className="hint">
-          {current ? "" : "Suggested: "}
+          {current ? "" : `${toolWord}: `}
           {shown.summary} Trade-off: {shown.tradeoff}
         </p>
       ) : null}
@@ -204,13 +222,13 @@ function Chooser({
 function Details({
   row,
   verdict,
-  toolTreatment,
+  tool,
   onChoose,
   showChooser,
 }: {
   row: Row;
   verdict: Verdict;
-  toolTreatment: Treatment;
+  tool: ToolPick;
   onChoose: Props["onChoose"];
   showChooser: boolean;
 }) {
@@ -258,7 +276,7 @@ function Details({
       ) : null}
       {showChooser ? (
         <div style={{ marginTop: 12 }}>
-          <Chooser row={row} verdict={verdict} toolTreatment={toolTreatment} onChoose={onChoose} emphasise={false} />
+          <Chooser row={row} verdict={verdict} tool={tool} onChoose={onChoose} emphasise={false} />
         </div>
       ) : null}
     </details>

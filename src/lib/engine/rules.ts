@@ -485,3 +485,14 @@ export function defaultOptionFor(row: Row, treatment: Treatment): OptionId | und
   if (row.suggestedOption && OPTIONS[row.suggestedOption].treatment === treatment) return row.suggestedOption;
   return row.options.find((x) => x.treatment === treatment)?.id;
 }
+
+/**
+ * The option on the row's menu that a verdict stands for: its own option or, failing that, the default
+ * option for its treatment (the rules' suggestion while it is undecided). The route table describes this
+ * option as the tool's choice. It is not always the rules' suggestion: the model can move a row to another
+ * treatment by quoting the note.
+ */
+export function optionOf(row: Row, v: { treatment: Treatment; option?: OptionId }): OptionDef | undefined {
+  const id = v.option ?? (v.treatment === "decide" ? row.suggestedOption : defaultOptionFor(row, v.treatment));
+  return row.options.find((o) => o.id === id);
+}
