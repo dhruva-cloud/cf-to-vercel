@@ -22,7 +22,7 @@ It does:
 It does not:
 
 - change anything in AWS. In Vercel it changes one thing, and only when asked: **Deploy to Vercel** publishes the generated `vercel.json` (with `middleware.js` when a function is carried over) to a separate mirror project (see below);
-- see Lambda@Edge code, or any function code in pasted JSON. A CloudFront configuration holds only a function's name and event type. Function code is never sent to the model;
+- see LambdaEdge code, or any function code in pasted JSON. A CloudFront configuration holds only a function's name and event type. Function code is never sent to the model;
 - judge cost, performance or compliance for you.
 
 ## Try it in five minutes
@@ -40,7 +40,7 @@ With model access, *Run assessment* adds the model's picks. Without it the page 
 
 ## The mirror project: see a CloudFront change on a Vercel URL
 
-**Deploy to Vercel** reads the distribution live, generates `vercel.json` from the rules alone (never the model, so the result depends only on CloudFront), and deploys it to production in a second Vercel project, `cloudfront-mirror` by default. That project has no build of its own: its rewrites proxy to the same origins CloudFront uses. If production already serves the same files, nothing is deployed, so pressing it again is harmless. Paths that need a decision are left out and listed. Setup: `AWS_SETUP.md`, step 6.
+**Deploy to Vercel** reads the distribution live, generates `vercel.json` from the rules alone (never the model, so the result depends only on CloudFront), and deploys it to production in a second Vercel project, `cloudfront-mirror` by default. That project has no build of its own: its rewrites proxy to the same origins CloudFront uses. If production already serves the same files, nothing is deployed, so pressing it again is harmless. Paths that need a decision are left out and listed. Setup: `AWS_SETUP.md`, step 5.
 
 ## CloudFront Functions as Vercel middleware
 
@@ -50,17 +50,17 @@ A viewer-request CloudFront Function (redirects, path clean-up, header rules) do
 npm run parity -- --cloudfront https://<id>.cloudfront.net --vercel https://cloudfront-mirror.vercel.app --header x-nw-edge-rule
 ```
 
-`npm run parity` requests the same paths from both, follows no redirect, and compares status, `Location` and the headers you name. The known differences, and the permission the read needs (`cloudfront:GetFunction`), are in `AWS_SETUP.md`, step 7. Why the code runs unchanged instead of being translated is in `DECISIONS.md`.
+`npm run parity` requests the same paths from both, follows no redirect, and compares status, `Location` and the headers you name. The known differences, and the permission the read needs (`cloudfront:GetFunction`), are in `AWS_SETUP.md`, step 6. Why the code runs unchanged instead of being translated is in `DECISIONS.md`.
 
 ## The Northwind tiers: test fixtures
 
-The app does not offer bundled examples: it reads your distributions. Three saved configurations stay in `data/scenarios/` as fixtures for the tests and evals. They describe one fictional storefront, Northwind Outfitters, behind CloudFront at three levels of complexity, in the shape of `aws cloudfront get-distribution-config` output. To create the same three configurations in AWS and read them live, `npm run aws:northwind -- up` creates them as disabled distributions in a sandbox account (`AWS_SETUP.md`, step 1).
+The app does not offer bundled examples: it reads your distributions. Three saved configurations stay in `data/scenarios/` as fixtures for the tests and evals. They describe one fictional storefront, Northwind Outfitters, behind CloudFront at three levels of complexity, in the shape of `aws cloudfront get-distribution-config` output.
 
 | Tier | What is in the configuration | What the tool does with it |
 | --- | --- | --- |
 | 1. Routes, geo, caching, headers | Six path behaviors on one Lambda function URL origin, a country block, cache policies, a security-headers policy. No functions and no custom domain: visitors use the cloudfront.net name. | All six paths are proxied. The headers become one `headers` entry and the country block becomes a firewall rule. The plan notes that the cloudfront.net name cannot move, so the site takes the domain added on Vercel. |
-| 2. Tier 1 plus edge code with a Vercel counterpart | A viewer-request and a viewer-response CloudFront Function on the page paths, a cache key that includes a cohort header, and a Lambda@Edge session check on `/account/*`. | The three page paths and `/account/*` need a decision, because the function code is not in the configuration. Each can be rebuilt as Next.js middleware. The static, image and API paths stay proxied. |
-| 3. Tier 2 plus no one-to-one equivalent | Origin Shield, failover to an S3 snapshot, signed downloads from a private bucket with a Lambda@Edge watermark (it stamps each PDF on the origin request), a WAF ACL. | Five paths need a decision. The tool says what a rewrite cannot carry over: failover, Origin Shield, the signature check, the watermark. |
+| 2. Tier 1 plus edge code with a Vercel counterpart | A viewer-request and a viewer-response CloudFront Function on the page paths, a cache key that includes a cohort header, and a LambdaEdge session check on `/account/*`. | The three page paths and `/account/*` need a decision, because the function code is not in the configuration. Each can be rebuilt as Next.js middleware. The static, image and API paths stay proxied. |
+| 3. Tier 2 plus no one-to-one equivalent | Origin Shield, failover to an S3 snapshot, signed downloads from a private bucket with a LambdaEdge watermark (it stamps each PDF on the origin request), a WAF ACL. | Five paths need a decision. The tool says what a rewrite cannot carry over: failover, Origin Shield, the signature check, the watermark. |
 
 The paths, security headers, cohort cache key and the kinds of edge logic follow the author's own Northwind storefront lab (a Next.js app on a Linode VM). The configurations themselves are invented: account id `111122223333`, `.example` hostnames, a made-up Lambda function URL in tier 1, a placeholder certificate and key group. Tier 1 has the same configuration as a distribution the author runs in a sandbox account, apart from its hostname and policy ids.
 
@@ -144,7 +144,7 @@ Without credentials the app runs in rules-only mode. Environment variables:
 | `DEMO_MODEL_ENABLED` | Set to `false` to switch the model off for a deployment. |
 | `AWS_ROLE_ARN` | Enables *Live AWS* reads. See `AWS_SETUP.md`. |
 | `DEMO_DISTRIBUTION_IDS` | Optional allowlist of up to 5 distribution ids. Without it, the tool lists what the role can see (needs `cloudfront:ListDistributions`). |
-| `MIRROR_VERCEL_TOKEN`, `MIRROR_VERCEL_TEAM`, `MIRROR_PROJECT` | Enable *Deploy to Vercel*. See `AWS_SETUP.md`, step 6. |
+| `MIRROR_VERCEL_TOKEN`, `MIRROR_VERCEL_TEAM`, `MIRROR_PROJECT` | Enable *Deploy to Vercel*. See `AWS_SETUP.md`, step 5. |
 | `NEXT_PUBLIC_REPO_URL` | Shown in the footer and on the Customer overview page. |
 
 ## Where things are
@@ -163,7 +163,7 @@ src/lib/submission/  the pre-submission scanner
 data/scenarios/      test and eval fixtures: the three Northwind tiers and the prompt-injection config
 data/keys/           hand-written answer keys for the evals
 data/evals/          committed eval reports
-aws/                 read and trust policies; aws/northwind/ holds what the sandbox script uploads
+aws/                 read and trust policies for the read-only role
 scripts/             evals runner, submission check, parity check
 tests/               vitest
 ```
@@ -173,7 +173,7 @@ tests/               vitest
 | File | What it is |
 | --- | --- |
 | `DEPLOY.md` | From a pushed repo to a production URL, and how to keep it cheap and safe. |
-| `AWS_SETUP.md` | The sandbox AWS account: the three Northwind tiers as real distributions, OIDC provider, read-only role. |
+| `AWS_SETUP.md` | Live AWS: the OIDC provider, the read-only role, the mirror project and CloudFront Functions as middleware. |
 | `DECISIONS.md` | Why it is built this way, and what each choice costs. |
 | `VERIFICATION_LOG.md` | What was checked, how, and what was not. |
 | `SUBMISSION_CHECKLIST.md` | The steps between this repository and a submission. |
@@ -183,7 +183,7 @@ tests/               vitest
 
 Checked in the build environment: types, lint, the test suite, the production build, every page and interaction in a real browser against the production build, a mutation check that the tests catch broken safety rules, and the rules-only evals. Details are in `VERIFICATION_LOG.md`.
 
-Not checked: the real model path (the build environment had no model credentials, so only mock models were used) and the Northwind sandbox script against AWS. The log lists these, and the page at `/evals` says "Not run" for the model until `npm run evals -- --model` has been run.
+Not checked: the real model path (the build environment had no model credentials, so only mock models were used). The log lists it, and the page at `/evals` says "Not run" for the model until `npm run evals -- --model` has been run.
 
 Checked on the deployment, on 2026-12-19: the tool read a live distribution over OIDC and deployed the mirror with the generated middleware. `npm run parity` found 30 of 32 paths answered as CloudFront answers them. The other two come from Vercel normalizing the URL before middleware runs: its own 308 for `//tents`, and decoding `%74` to `t` in the query string.
 
